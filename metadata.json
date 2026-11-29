@@ -1,0 +1,6 @@
+{
+  "name": "BARBERIA — Atelier de Barbería Clásica y Cuidado Masculino",
+  "description": "Sastrería capilar, ritual de afeitado tradicional a navaja con toalla caliente y arquitectura de barba. Reserva tu sesión privada.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

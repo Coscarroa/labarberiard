@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+:root {
+  --bg-primary: #0b0b0d;
+  --bg-secondary: #16161a;
+  --bg-elevated: #202027;
+  --border-hairline: #26262e;
+  --accent-primary: #d9a05b;
+  --accent-hover: #e5b26f;
+  --pole-red: #dc2626;
+  --pole-blue: #2563eb;
+  --status-free: #22c55e;
+  --status-busy: #f59e0b;
+  --status-off: #ef4444;
+  --text-primary: #f4f4f6;
+  --text-secondary: #a1a1aa;
+  --font-display: 'Cormorant Garamond', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+@layer base {
+  html,
+  body {
+    scroll-behavior: smooth;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+    max-width: 100vw;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  h1 {
+    font-size: clamp(1.75rem, 3.5vw + 0.75rem, 2.75rem);
+    line-height: 1.15;
+  }
+
+  h2 {
+    font-size: clamp(1.45rem, 2.5vw + 0.65rem, 2.25rem);
+    line-height: 1.2;
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Cinta clásica de Barber Pole con animación sutil */
+@keyframes barberPoleSlide {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 56px 0;
+  }
+}
+
+.barber-pole-rule {
+  background: repeating-linear-gradient(
+    -45deg,
+    #dc2626,
+    #dc2626 10px,
+    #f4f4f6 10px,
+    #f4f4f6 20px,
+    #2563eb 20px,
+    #2563eb 30px,
+    #f4f4f6 30px,
+    #f4f4f6 40px
+  );
+  background-size: 56px 56px;
+  animation: barberPoleSlide 4s linear infinite;
+}
+
+/* ============================================================================
+   MAPA INTERACTIVO DE SILLAS: ESCALADO PROPORCIONAL Y COORDENADAS EN %
+   Garantiza que las sillas mantengan su ubicación exacta en móvil, iPad y laptop
+   ============================================================================ */
+.barber-floor-canvas {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  min-height: 360px;
+  max-height: 520px;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+
+@media (min-width: 641px) {
+  .barber-floor-canvas {
+    aspect-ratio: 16 / 10;
+    min-height: 430px;
+  }
+}
+
+.barber-chair-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: clamp(134px, 34vw, 178px);
+  min-height: 48px;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+/* Safe area para dispositivos móviles con barra inferior (iPhone / Android) */
+.safe-area-bottom {
+  padding-bottom: max(0.45rem, env(safe-area-inset-bottom));
+}

@@ -1,0 +1,80 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+export type HairStyleCategory = 'Fade' | 'Clásico' | 'Moderno';
+
+export type HairStyleFilterCategory = 'Todos' | HairStyleCategory;
+
+export type HairColorPreference = 'natural' | 'style';
+
+export type TryOnWizardStep = 1 | 2 | 3 | 4;
+
+export interface HairStyleTechnicalConfig {
+  hairFastGanRef: string;
+  inpaintingPrompt: string;
+  negativePrompt: string;
+  alignMode: 'Face' | 'Shape' | 'Color';
+}
+
+export interface HairStyle {
+  id: string;
+  name: string;
+  category: HairStyleCategory;
+  durationMinutes: number;
+  priceUsd: number;
+  commercialDescription: string;
+  /** Local studio photorealistic portrait in /public/styles/ */
+  imageUrl: string;
+  /** Verified Unsplash portrait fallback */
+  unsplashFallbackUrl: string;
+  /** Photorealistic pre-rendered studio result for instant high-resolution demo */
+  demoResultUrl: string;
+  /** Internal AI pipeline metadata (hidden from main customer view) */
+  technicalConfig: HairStyleTechnicalConfig;
+}
+
+export interface TryOnState {
+  currentStep: TryOnWizardStep;
+  userPhotoUrl: string | null;
+  isDemoPortrait: boolean;
+  selectedStyle: HairStyle;
+  colorPreference: HairColorPreference;
+  generatedImageUrl: string | null;
+  isGenerating: boolean;
+  loadingStepIndex: number;
+  generationSource: 'hairfastgan-live' | 'photorealistic-demo' | null;
+  errorMessage: string | null;
+}
+
+export interface BookingPayload {
+  clientName: string;
+  clientPhone: string;
+  preferredDate: string;
+  preferredTime: string;
+  barberName: string;
+  chairId?: string;
+  selectedStyle: HairStyle;
+  colorPreference: HairColorPreference;
+  previewImageUrl: string;
+  userOriginalPhotoUrl: string;
+  notes?: string;
+}
+
+export interface GenerateHairstyleApiRequest {
+  faceImageBase64: string;
+  styleImageUrl: string;
+  styleId: string;
+  colorPreference: HairColorPreference;
+  prompt?: string;
+  negativePrompt?: string;
+}
+
+export interface GenerateHairstyleApiResponse {
+  success: boolean;
+  resultImageUrl: string;
+  source: 'hairfastgan-live' | 'photorealistic-demo';
+  executionTimeMs: number;
+  message?: string;
+}
