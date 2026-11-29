@@ -7,11 +7,11 @@
  * fallback seguro e instantáneo a enlace directo Zero-Config (wa.me).
  */
 
-import {
+import type {
   WhatsAppNotifyRequest,
   WhatsAppNotifyResponse,
-} from '../../../types/booking';
-import { buildWhatsAppNotificationLink } from '../../../context/BarberShopContext';
+} from '../../../types/booking.ts';
+import { buildWhatsAppNotificationLink } from '../../../utils/whatsappLink.ts';
 
 export const runtime = 'nodejs';
 

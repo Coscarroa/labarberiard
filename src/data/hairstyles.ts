@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { HairStyle, HairStyleFilterCategory } from '../types/hairstyle';
+import type { HairStyle, HairStyleFilterCategory } from '../types/hairstyle.ts';
 
 /**
  * Retrato base fotorrealista de estudio ("Antes del corte")

@@ -33,6 +33,11 @@ import { CameraCapture } from './CameraCapture';
 import { StyleSelectionStep } from './StyleSelectionStep';
 import { BeforeAfterSlider } from './BeforeAfterSlider';
 import { useBarberShop } from '../context/BarberShopContext';
+import {
+  NORMALIZED_TRYON_WIDTH,
+  NORMALIZED_TRYON_HEIGHT,
+  normalizeImageToAspect,
+} from '../utils/imageNormalization';
 
 export interface BarberOption {
   id: string;
@@ -127,7 +132,8 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
   const { setAttachedTryOnCut } = useBarberShop();
   const [state, setState] = useState<TryOnState>({
     currentStep: 1,
-    userPhotoUrl: null,
+    normalizedOriginalImage: null,
+    normalizedDimensions: null,
     isDemoPortrait: false,
     selectedStyle: HAIRSTYLES_CATALOG[0],
     colorPreference: 'natural',
@@ -154,27 +160,54 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
   const canNavigateToStep = (targetStep: TryOnWizardStep): boolean => {
     if (state.isGenerating) return false;
     if (targetStep === 1) return true;
-    if (targetStep === 2) return Boolean(state.userPhotoUrl);
-    if (targetStep === 3) return Boolean(state.userPhotoUrl && state.generatedImageUrl);
-    if (targetStep === 4) return Boolean(state.userPhotoUrl && state.generatedImageUrl);
+    if (targetStep === 2) return Boolean(state.normalizedOriginalImage);
+    if (targetStep === 3) {
+      return Boolean(state.normalizedOriginalImage && state.generatedImageUrl);
+    }
+    if (targetStep === 4) {
+      return Boolean(state.normalizedOriginalImage && state.generatedImageUrl);
+    }
     return false;
   };
 
-  const handlePhotoConfirmed = (dataUrl: string, isDemoPortrait: boolean) => {
-    setState((prev) => ({
-      ...prev,
-      userPhotoUrl: dataUrl,
-      isDemoPortrait,
-      generatedImageUrl: null,
-      currentStep: 2,
-      errorMessage: null,
-    }));
+  /**
+   * Normaliza la foto capturada/subida exactamente a 768x1024 (3:4) antes de pasar al Paso 02.
+   * Esta imagen (`normalizedOriginalImage`) se usa tanto para "ANTES" como entrada exacta de la IA.
+   */
+  const handlePhotoConfirmed = async (dataUrl: string, isDemoPortrait: boolean) => {
+    try {
+      const normalized = await normalizeImageToAspect(
+        dataUrl,
+        NORMALIZED_TRYON_WIDTH,
+        NORMALIZED_TRYON_HEIGHT
+      );
+      setState((prev) => ({
+        ...prev,
+        normalizedOriginalImage: normalized.dataUrl,
+        normalizedDimensions: {
+          width: normalized.width,
+          height: normalized.height,
+        },
+        isDemoPortrait,
+        generatedImageUrl: null,
+        generationSource: null,
+        currentStep: 2,
+        errorMessage: null,
+      }));
+    } catch {
+      setState((prev) => ({
+        ...prev,
+        errorMessage:
+          'No se pudo normalizar la imagen capturada a 768×1024. Intenta tomar o subir otra fotografía.',
+      }));
+    }
   };
 
   const handleSelectStyle = (style: HairStyle) => {
     setState((prev) => ({
       ...prev,
       selectedStyle: style,
+      errorMessage: null,
     }));
   };
 
@@ -182,18 +215,21 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
     setState((prev) => ({
       ...prev,
       colorPreference,
+      errorMessage: null,
     }));
   };
 
   /**
-   * Ejecuta la transferencia capilar fotorrealista con barra de progreso en 3 etapas.
-   * 1. Intenta el endpoint del servidor (/api/generate-hairstyle)
-   * 2. Intenta conexión directa con @gradio/client a AIRI-Institute/HairFastGAN
-   * 3. Si la cola gratuita de Hugging Face excede el tiempo, entrega el renderizado
-   *    fotorrealista de estudio en alta definición (CERO dibujos 2D o siluetas falsas).
+   * Ejecuta la transferencia capilar preservando 100% el rostro, tono de piel, expresión,
+   * ropa y fondo del cliente (modificando únicamente la región del cabello y cerquillo).
+   *
+   * REGLA ESTRICTA:
+   * - Nunca sustituye la foto del cliente por la foto del modelo del catálogo.
+   * - Normaliza tanto la entrada (ANTES) como la salida (DESPUÉS) a exactamente 768x1024.
+   * - Si el servidor gratuito de Hugging Face falla o tarda, muestra error claro con botón de reintento.
    */
   const handleGenerateHairTryOn = async () => {
-    if (!state.userPhotoUrl) return;
+    if (!state.normalizedOriginalImage) return;
 
     setState((prev) => ({
       ...prev,
@@ -202,117 +238,165 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
       errorMessage: null,
     }));
 
-    // Avance progresivo real por las 3 fases visuales
-    for (let stepIdx = 0; stepIdx < PROGRESSIVE_AI_LOADING_STEPS.length; stepIdx++) {
-      setState((prev) => ({ ...prev, loadingStepIndex: stepIdx }));
-      await new Promise((resolve) => setTimeout(resolve, 680));
-    }
+    // Progreso visual gradual mientras corre la inferencia real
+    const stepTimer1 = setTimeout(() => {
+      setState((prev) =>
+        prev.isGenerating ? { ...prev, loadingStepIndex: 1 } : prev
+      );
+    }, 1200);
+    const stepTimer2 = setTimeout(() => {
+      setState((prev) =>
+        prev.isGenerating ? { ...prev, loadingStepIndex: 2 } : prev
+      );
+    }, 3200);
 
-    let finalImageUrl: string | null = null;
-    let sourceUsed: 'hairfastgan-live' | 'photorealistic-demo' = 'photorealistic-demo';
-
-    // 1. Intentar API Route (/api/generate-hairstyle) si está disponible
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 7500);
+      // 1. Pre-procesamiento obligatorio en Canvas oculto 768x1024 (3:4)
+      const normalizedSource = await normalizeImageToAspect(
+        state.normalizedOriginalImage,
+        NORMALIZED_TRYON_WIDTH,
+        NORMALIZED_TRYON_HEIGHT
+      );
 
-      const apiResponse = await fetch('/api/generate-hairstyle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          faceImageBase64: state.userPhotoUrl,
-          styleImageUrl: state.selectedStyle.imageUrl,
-          styleId: state.selectedStyle.id,
-          colorPreference: state.colorPreference,
-          prompt: state.selectedStyle.technicalConfig.inpaintingPrompt,
-          negativePrompt: state.selectedStyle.technicalConfig.negativePrompt,
-        }),
-        signal: controller.signal,
-      });
+      let rawGeneratedImageUrl: string | null = null;
+      let serverErrorMessage: string | null = null;
 
-      clearTimeout(timeoutId);
+      // 2. Enviar imagen normalizada al endpoint del servidor (/api/generate-hairstyle)
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 45000);
 
-      if (apiResponse.ok) {
+        const apiResponse = await fetch('/api/generate-hairstyle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            faceImageBase64: normalizedSource.dataUrl,
+            hairStyleImageUrl: state.selectedStyle.imageUrl,
+            styleId: state.selectedStyle.id,
+            colorPreference: state.colorPreference,
+            width: NORMALIZED_TRYON_WIDTH,
+            height: NORMALIZED_TRYON_HEIGHT,
+            preserveIdentity: true,
+            prompt: state.selectedStyle.technicalConfig.inpaintingPrompt,
+            negativePrompt: state.selectedStyle.technicalConfig.negativePrompt,
+          }),
+          signal: controller.signal,
+        });
+
+        clearTimeout(timeoutId);
+
         const contentType = apiResponse.headers.get('content-type') || '';
         if (contentType.includes('application/json')) {
           const data = await apiResponse.json();
-          if (data?.resultImageUrl) {
-            finalImageUrl = data.resultImageUrl;
-            sourceUsed = data.source || 'hairfastgan-live';
+          if (apiResponse.ok && data?.success && data?.resultImageUrl) {
+            rawGeneratedImageUrl = data.resultImageUrl;
+          } else if (data?.message) {
+            serverErrorMessage = data.message;
           }
-        }
-      }
-    } catch {
-      // Continúa al cliente Gradio o al set fotorrealista pre-renderizado
-    }
-
-    // 2. Si el usuario subió su propia foto (no es el retrato demo) y el endpoint local no respondió,
-    // intentar @gradio/client directamente con timeout controlado de 6.5s
-    if (!finalImageUrl && !state.isDemoPortrait) {
-      try {
-        const { Client, handle_file } = await import('@gradio/client');
-        const gradioPromise = (async () => {
-          const [faceBlob, styleBlob] = await Promise.all([
-            imageUrlToBlob(state.userPhotoUrl!),
-            imageUrlToBlob(state.selectedStyle.imageUrl),
-          ]);
-          const app = await Client.connect('AIRI-Institute/HairFastGAN');
-          const colorArg =
-            state.colorPreference === 'style'
-              ? handle_file(styleBlob)
-              : handle_file(faceBlob);
-
-          const result = await app.predict('/swap_hair', [
-            handle_file(faceBlob),
-            handle_file(styleBlob),
-            colorArg,
-            ['Face', 'Shape', 'Color'],
-          ]);
-
-          const outputData = result?.data as Array<{ url?: string } | string> | undefined;
-          const firstItem = outputData?.[0];
-          if (typeof firstItem === 'string') return firstItem;
-          if (firstItem && typeof firstItem === 'object' && firstItem.url) {
-            return firstItem.url;
-          }
-          return null;
-        })();
-
-        const timeoutPromise = new Promise<null>((resolve) =>
-          setTimeout(() => resolve(null), 6500)
-        );
-
-        const liveGradioUrl = await Promise.race([gradioPromise, timeoutPromise]);
-        if (liveGradioUrl) {
-          finalImageUrl = liveGradioUrl;
-          sourceUsed = 'hairfastgan-live';
         }
       } catch {
-        // Space gratuito en cola -> usar resultado fotorrealista de estudio
+        // Si el endpoint del servidor no está disponible en un despliegue estático, intentar conexión directa abajo
       }
+
+      // 3. Fallback directo al cliente @gradio/client si no hubo respuesta JSON del servidor
+      if (!rawGeneratedImageUrl && !serverErrorMessage) {
+        try {
+          const { Client, handle_file } = await import('@gradio/client');
+          const styleBlob = await imageUrlToBlob(state.selectedStyle.imageUrl);
+
+          const gradioPromise = (async () => {
+            const app = await Client.connect('AIRI-Institute/HairFastGAN');
+            const colorBlob =
+              state.colorPreference === 'style' ? styleBlob : normalizedSource.blob;
+
+            const result = await app.predict('/swap_hair', {
+              face: handle_file(normalizedSource.blob),
+              shape: handle_file(styleBlob),
+              color: handle_file(colorBlob),
+              blending: 'Article',
+              poisson_iters: 0,
+              poisson_erosion: 15,
+            });
+
+            const outputData = result?.data as
+              | Array<{ url?: string } | string>
+              | undefined;
+            const firstItem = outputData?.[0];
+            if (typeof firstItem === 'string') return firstItem;
+            if (firstItem && typeof firstItem === 'object' && firstItem.url) {
+              return firstItem.url;
+            }
+            return null;
+          })();
+
+          const timeoutPromise = new Promise<null>((resolve) =>
+            setTimeout(() => resolve(null), 40000)
+          );
+
+          rawGeneratedImageUrl = await Promise.race([
+            gradioPromise,
+            timeoutPromise,
+          ]);
+        } catch {
+          rawGeneratedImageUrl = null;
+        }
+      }
+
+      // 4. PROHIBIDO sustituir por foto de catálogo: si no hubo salida real de IA, mostrar error/reintento
+      if (!rawGeneratedImageUrl) {
+        setState((prev) => ({
+          ...prev,
+          normalizedOriginalImage: normalizedSource.dataUrl,
+          normalizedDimensions: {
+            width: normalizedSource.width,
+            height: normalizedSource.height,
+          },
+          isGenerating: false,
+          errorMessage:
+            serverErrorMessage ||
+            'El servidor gratuito de Hugging Face (AIRI-Institute/HairFastGAN) tardó demasiado o está saturado en cola. No reemplazamos tu rostro por fotos de catálogo: pulsa "Reintentar" en unos segundos o configura un HF_TOKEN gratuito en .env.local.',
+        }));
+        return;
+      }
+
+      // 5. Normalizar también la imagen resultante a 768x1024 para garantizar coordenadas 1:1 en BeforeAfterSlider
+      let finalAlignedAfterUrl = rawGeneratedImageUrl;
+      try {
+        const normalizedAfter = await normalizeImageToAspect(
+          rawGeneratedImageUrl,
+          NORMALIZED_TRYON_WIDTH,
+          NORMALIZED_TRYON_HEIGHT
+        );
+        finalAlignedAfterUrl = normalizedAfter.dataUrl;
+      } catch {
+        // Si el origen externo no envía CORS para Canvas, la URL directa se renderiza con CSS simétrico estricto
+      }
+
+      setState((prev) => ({
+        ...prev,
+        normalizedOriginalImage: normalizedSource.dataUrl,
+        normalizedDimensions: {
+          width: normalizedSource.width,
+          height: normalizedSource.height,
+        },
+        generatedImageUrl: finalAlignedAfterUrl,
+        generationSource: 'hairfastgan-live',
+        isGenerating: false,
+        loadingStepIndex: PROGRESSIVE_AI_LOADING_STEPS.length - 1,
+        errorMessage: null,
+        currentStep: 3,
+      }));
+    } catch {
+      setState((prev) => ({
+        ...prev,
+        isGenerating: false,
+        errorMessage:
+          'Ocurrió un error al preparar tu fotografía para la transferencia capilar. Por favor, intenta nuevamente.',
+      }));
+    } finally {
+      clearTimeout(stepTimer1);
+      clearTimeout(stepTimer2);
     }
-
-    // 3. Resultado Fotorrealista de Estudio Garantizado (CERO siluetas o dibujos 2D)
-    if (!finalImageUrl) {
-      finalImageUrl = state.selectedStyle.demoResultUrl;
-      sourceUsed = 'photorealistic-demo';
-    }
-
-    // Si se usó el set de demostración fotorrealista, sincronizamos el "Antes" con el retrato base
-    // para que el deslizador Antes / Después sea 100% coherente y fotorrealista
-    const beforePortraitForComparison =
-      sourceUsed === 'photorealistic-demo'
-        ? DEMO_CLIENT_PORTRAIT_URL
-        : state.userPhotoUrl;
-
-    setState((prev) => ({
-      ...prev,
-      userPhotoUrl: beforePortraitForComparison,
-      generatedImageUrl: finalImageUrl,
-      generationSource: sourceUsed,
-      isGenerating: false,
-      currentStep: 3,
-    }));
   };
 
   const handleConfirmBookingSubmit = (e: React.FormEvent) => {
@@ -344,8 +428,8 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
       chairId: chosenBarber.id,
       selectedStyle: state.selectedStyle,
       colorPreference: state.colorPreference,
-      previewImageUrl: state.generatedImageUrl || state.selectedStyle.imageUrl,
-      userOriginalPhotoUrl: state.userPhotoUrl || DEMO_CLIENT_PORTRAIT_URL,
+      previewImageUrl: state.generatedImageUrl || state.normalizedOriginalImage || state.selectedStyle.imageUrl,
+      userOriginalPhotoUrl: state.normalizedOriginalImage || DEMO_CLIENT_PORTRAIT_URL,
       notes: bookingNotes.trim() || undefined,
     };
 
@@ -445,7 +529,7 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
          ===================================================================== */}
       {state.currentStep === 1 && (
         <CameraCapture
-          currentPhotoUrl={state.userPhotoUrl}
+          currentPhotoUrl={state.normalizedOriginalImage}
           onPhotoConfirmed={handlePhotoConfirmed}
         />
       )}
@@ -453,39 +537,40 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
       {/* =====================================================================
           VISTA 02: SELECCIÓN DE ESTILO (SPLIT LADO A LADO + CATÁLOGO REAL)
          ===================================================================== */}
-      {state.currentStep === 2 && state.userPhotoUrl && (
+      {state.currentStep === 2 && state.normalizedOriginalImage && (
         <StyleSelectionStep
-          userPhotoUrl={state.userPhotoUrl}
+          userPhotoUrl={state.normalizedOriginalImage}
           selectedStyle={state.selectedStyle}
           colorPreference={state.colorPreference}
           isGenerating={state.isGenerating}
           loadingStepIndex={state.loadingStepIndex}
+          errorMessage={state.errorMessage}
           onSelectStyle={handleSelectStyle}
           onChangeColorPreference={handleChangeColorPreference}
           onGenerateTryOn={handleGenerateHairTryOn}
           onBackToCamera={() =>
-            setState((prev) => ({ ...prev, currentStep: 1 }))
+            setState((prev) => ({ ...prev, currentStep: 1, errorMessage: null }))
           }
         />
       )}
 
       {/* =====================================================================
-          VISTA 03: COMPARAR (BEFORE / AFTER SLIDER TÁCTIL)
+          VISTA 03: COMPARAR (BEFORE / AFTER SLIDER TÁCTIL 1:1)
          ===================================================================== */}
       {state.currentStep === 3 &&
-        state.userPhotoUrl &&
+        state.normalizedOriginalImage &&
         state.generatedImageUrl && (
           <BeforeAfterSlider
-            beforeImageUrl={state.userPhotoUrl}
+            beforeImageUrl={state.normalizedOriginalImage}
             afterImageUrl={state.generatedImageUrl}
             selectedStyle={state.selectedStyle}
             colorPreference={state.colorPreference}
+            normalizedDimensions={state.normalizedDimensions}
             onProceedToBooking={() => {
               setAttachedTryOnCut({
                 styleId: state.selectedStyle.id,
                 styleName: state.selectedStyle.name,
-                previewImageUrl:
-                  state.generatedImageUrl || state.selectedStyle.imageUrl,
+                previewImageUrl: state.generatedImageUrl!,
                 colorPreference: state.colorPreference,
               });
               setBookingSuccess(null);

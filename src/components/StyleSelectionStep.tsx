@@ -11,6 +11,8 @@ import {
   Camera,
   ChevronDown,
   SlidersHorizontal,
+  AlertTriangle,
+  RotateCw,
 } from 'lucide-react';
 import {
   HairStyle,
@@ -29,6 +31,7 @@ export interface StyleSelectionStepProps {
   colorPreference: HairColorPreference;
   isGenerating: boolean;
   loadingStepIndex: number;
+  errorMessage?: string | null;
   onSelectStyle: (style: HairStyle) => void;
   onChangeColorPreference: (pref: HairColorPreference) => void;
   onGenerateTryOn: () => void;
@@ -41,6 +44,7 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
   colorPreference,
   isGenerating,
   loadingStepIndex,
+  errorMessage,
   onSelectStyle,
   onChangeColorPreference,
   onGenerateTryOn,
@@ -186,12 +190,40 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
             </div>
           </div>
 
+          {/* Mensaje claro de error y reintento si el servidor gratuito de IA tarda o falla */}
+          {errorMessage && !isGenerating && (
+            <div
+              role="alert"
+              className="p-5 rounded-2xl bg-[#ef4444]/10 border border-[#ef4444]/50 space-y-3"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-[#ef4444] shrink-0 mt-0.5" />
+                <div className="space-y-1 text-xs">
+                  <div className="font-semibold text-[#fca5a5]">
+                    No se pudo completar la transferencia capilar en este intento
+                  </div>
+                  <p className="text-[#e4e4e7] leading-relaxed">{errorMessage}</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={onGenerateTryOn}
+                  className="min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] transition-colors flex items-center gap-2 cursor-pointer"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>Reintentar con {selectedStyle.name}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Estado de Carga Progresivo Elegante o Botón Principal Dorado */}
           {isGenerating ? (
             <div className="p-6 rounded-2xl bg-[#0B0B0D] border-2 border-[#D9A05B] space-y-4">
               <div className="flex items-center justify-between text-xs font-mono-tabular">
                 <span className="text-[#D9A05B] font-semibold">
-                  PROCESANDO TRANSFERENCIA CAPILAR FOTORREALISTA
+                  PROCESANDO TRANSFERENCIA CAPILAR FOTORREALISTA (768×1024)
                 </span>
                 <span className="text-[#F4F4F6] font-bold">{progressPercentage}%</span>
               </div>

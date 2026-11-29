@@ -37,14 +37,17 @@ export interface HairStyle {
 
 export interface TryOnState {
   currentStep: TryOnWizardStep;
-  userPhotoUrl: string | null;
+  /** Imagen original del cliente normalizada a 768x1024 (3:4) para ANTES y entrada exacta de la IA */
+  normalizedOriginalImage: string | null;
+  normalizedDimensions: { width: number; height: number } | null;
   isDemoPortrait: boolean;
   selectedStyle: HairStyle;
   colorPreference: HairColorPreference;
+  /** Resultado generado por IA normalizado exactamente a 768x1024 (3:4) */
   generatedImageUrl: string | null;
   isGenerating: boolean;
   loadingStepIndex: number;
-  generationSource: 'hairfastgan-live' | 'photorealistic-demo' | null;
+  generationSource: 'hairfastgan-live' | null;
   errorMessage: string | null;
 }
 
@@ -63,10 +66,15 @@ export interface BookingPayload {
 }
 
 export interface GenerateHairstyleApiRequest {
+  /** Imagen fuente del cliente normalizada a 768x1024 (Base64 DataURL) */
   faceImageBase64: string;
-  styleImageUrl: string;
+  /** Referencia de corte de cabello (solo estructura capilar, nunca sustituye rostro ni fondo) */
+  hairStyleImageUrl: string;
   styleId: string;
   colorPreference: HairColorPreference;
+  width?: number;
+  height?: number;
+  preserveIdentity?: boolean;
   prompt?: string;
   negativePrompt?: string;
 }
@@ -74,7 +82,10 @@ export interface GenerateHairstyleApiRequest {
 export interface GenerateHairstyleApiResponse {
   success: boolean;
   resultImageUrl: string;
-  source: 'hairfastgan-live' | 'photorealistic-demo';
+  width?: number;
+  height?: number;
+  source: 'hairfastgan-live';
   executionTimeMs: number;
+  retryable?: boolean;
   message?: string;
 }

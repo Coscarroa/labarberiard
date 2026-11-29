@@ -6,6 +6,12 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Camera, RotateCcw, Upload, CheckCircle2, UserCheck, AlertCircle } from 'lucide-react';
 import { DEMO_CLIENT_PORTRAIT_URL } from '../data/hairstyles';
+import {
+  NORMALIZED_TRYON_WIDTH,
+  NORMALIZED_TRYON_HEIGHT,
+  normalizeImageToAspect,
+  normalizeVideoFrameToAspect,
+} from '../utils/imageNormalization';
 
 export interface CameraCaptureProps {
   currentPhotoUrl: string | null;
@@ -92,22 +98,23 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
     if (countdown === 0) {
       if (videoRef.current) {
         const video = videoRef.current;
-        const canvas = document.createElement('canvas');
-        const width = video.videoWidth || 900;
-        const height = video.videoHeight || 1200;
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          // Mirror horizontally to match front-camera mirror preview
-          ctx.translate(width, 0);
-          ctx.scale(-1, 1);
-          ctx.drawImage(video, 0, 0, width, height);
-          const capturedDataUrl = canvas.toDataURL('image/jpeg', 0.94);
-          setPreviewUrl(capturedDataUrl);
-          setIsDemoSelected(false);
-          stopCameraStream();
-        }
+        normalizeVideoFrameToAspect(
+          video,
+          NORMALIZED_TRYON_WIDTH,
+          NORMALIZED_TRYON_HEIGHT,
+          true
+        )
+          .then((normalized) => {
+            setPreviewUrl(normalized.dataUrl);
+            setIsDemoSelected(false);
+            stopCameraStream();
+          })
+          .catch(() => {
+            setCameraError(
+              'No se pudo normalizar el fotograma de la cámara. Intenta capturar de nuevo o sube una fotografía.'
+            );
+            stopCameraStream();
+          });
       }
       setCountdown(null);
     }
@@ -120,20 +127,41 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
     setCameraError(null);
 
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       if (typeof reader.result === 'string') {
-        setPreviewUrl(reader.result);
-        setIsDemoSelected(false);
+        try {
+          const normalized = await normalizeImageToAspect(
+            reader.result,
+            NORMALIZED_TRYON_WIDTH,
+            NORMALIZED_TRYON_HEIGHT
+          );
+          setPreviewUrl(normalized.dataUrl);
+          setIsDemoSelected(false);
+        } catch {
+          setCameraError(
+            'No pudimos procesar la fotografía seleccionada. Prueba con una imagen JPG o PNG válida.'
+          );
+        }
       }
     };
     reader.readAsDataURL(file);
   };
 
-  const handleLoadStudioDemoPortrait = () => {
+  const handleLoadStudioDemoPortrait = async () => {
     stopCameraStream();
     setCameraError(null);
-    setPreviewUrl(DEMO_CLIENT_PORTRAIT_URL);
-    setIsDemoSelected(true);
+    try {
+      const normalized = await normalizeImageToAspect(
+        DEMO_CLIENT_PORTRAIT_URL,
+        NORMALIZED_TRYON_WIDTH,
+        NORMALIZED_TRYON_HEIGHT
+      );
+      setPreviewUrl(normalized.dataUrl);
+      setIsDemoSelected(true);
+    } catch {
+      setPreviewUrl(DEMO_CLIENT_PORTRAIT_URL);
+      setIsDemoSelected(true);
+    }
   };
 
   return (
