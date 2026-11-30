@@ -26,7 +26,13 @@ import {
 } from './BarberIcons';
 import { ActiveSession } from '../types/auth';
 
-export type NavSectionId = 'cliente' | 'tryon' | 'barbero' | 'admin' | 'tienda';
+export type NavSectionId =
+  | 'cliente'
+  | 'tryon'
+  | 'perfil'
+  | 'barbero'
+  | 'admin'
+  | 'tienda';
 
 export interface ResponsiveNavbarProps {
   brandName: string;
@@ -96,6 +102,14 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
       description: 'Espejo inteligente con tu rostro real',
       visible: true,
       icon: StraightRazorMirrorIcon,
+    },
+    {
+      id: 'perfil',
+      label: 'Mi Ficha',
+      shortLabel: 'Mi Ficha',
+      description: 'Ficha técnica de corte, puntos QR y propinas 1099',
+      visible: true,
+      icon: ClipperCalendarIcon,
     },
     {
       id: 'tienda',
@@ -332,7 +346,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
         aria-label="Navegación Inferior Móvil"
         className="md:hidden fixed bottom-0 inset-x-0 z-50 backdrop-blur-xl bg-[#0B0B0D]/95 border-t border-[#26262E] px-2 py-1.5 safe-area-bottom shadow-[0_-10px_30px_rgba(0,0,0,0.65)]"
       >
-        <div className="grid grid-cols-4 gap-1 max-w-md mx-auto">
+        <div className="grid grid-cols-5 gap-1 max-w-md mx-auto">
           <button
             type="button"
             onClick={handleBookNowClick}
@@ -366,6 +380,25 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
               active={activeView === 'tryon' && !mobileDrawerOpen}
             />
             <span className="text-[10px] leading-none">Try-On IA</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onSelectView('perfil');
+              setMobileDrawerOpen(false);
+            }}
+            className={`min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+              activeView === 'perfil' && !mobileDrawerOpen
+                ? 'text-[#D9A05B] bg-[#D9A05B]/12 font-bold'
+                : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
+            }`}
+          >
+            <ClipperCalendarIcon
+              className="w-5 h-5"
+              active={activeView === 'perfil' && !mobileDrawerOpen}
+            />
+            <span className="text-[10px] leading-none">Mi Ficha</span>
           </button>
 
           <button

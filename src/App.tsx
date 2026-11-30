@@ -37,6 +37,7 @@ import {
   CalendarCheck,
   DollarSign,
   FileText,
+  Tv,
 } from 'lucide-react';
 import { HairTryOnWizard } from './components/HairTryOnWizard';
 import { BookingPayload } from './types/hairstyle';
@@ -44,6 +45,9 @@ import { BarberShopProvider } from './context/BarberShopContext';
 import { AppShell } from './components/AppShell';
 import { StaffLoginModal } from './components/StaffLoginModal';
 import { ScrantonFiscalModule } from './components/ScrantonFiscalModule';
+import { WalkInQueueModule } from './components/WalkInQueueModule';
+import { ClientHairProfile } from './components/ClientHairProfile';
+import { BoothRentTracker } from './components/BoothRentTracker';
 import {
   ActiveSession,
   StaffUser,
@@ -60,7 +64,7 @@ import {
 } from './services/pushNotificationService';
 
 type ChairStatus = 'libre' | 'ocupado' | 'fuera';
-type AppView = 'cliente' | 'tryon' | 'barbero' | 'admin' | 'tienda';
+type AppView = 'cliente' | 'tryon' | 'perfil' | 'barbero' | 'admin' | 'tienda';
 type VipTierName = 'Bronce' | 'Plata' | 'Oro';
 type AppointmentExecutionStatus = 'pendiente' | 'completada' | 'no_asistio';
 
@@ -690,6 +694,10 @@ export default function App() {
   // si entra un Barbero ve estrictamente su silla asignada.
   const [adminSelectedBarberChairId, setAdminSelectedBarberChairId] =
     useState<string>('chair-1');
+  const [selectedClientForHairSpec, setSelectedClientForHairSpec] = useState<
+    string | null
+  >(null);
+  const [globalTvModeOpen, setGlobalTvModeOpen] = useState<boolean>(false);
 
   // Puntos de Fidelidad & Niveles VIP
   const [loyaltyPoints, setLoyaltyPoints] = useState<number>(() => {
@@ -1419,10 +1427,46 @@ export default function App() {
     return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
   };
 
+  const handleAdjustLoyaltyPoints = (
+    pointsDelta: number,
+    description: string,
+    orderCode: string
+  ) => {
+    setLoyaltyPoints((prev) => Math.max(0, prev + pointsDelta));
+    setLoyaltyHistory((prev) => [
+      {
+        id: `lh-${Date.now()}`,
+        date: new Date().toISOString().slice(0, 10),
+        description,
+        pointsDelta,
+        orderCode,
+      },
+      ...prev,
+    ]);
+  };
+
   const handleUpdateAppointmentStatus = (
     appointmentId: string,
     nextStatus: AppointmentExecutionStatus
   ) => {
+    const targetApt = appointments.find((a) => a.id === appointmentId);
+    if (
+      targetApt &&
+      targetApt.status !== 'completada' &&
+      nextStatus === 'completada'
+    ) {
+      const isCombo =
+        targetApt.serviceName.toLowerCase().includes('barba') ||
+        targetApt.serviceName.toLowerCase().includes('combo') ||
+        targetApt.servicePrice >= 40;
+      const autoPts = isCombo ? 150 : 100;
+      handleAdjustLoyaltyPoints(
+        autoPts,
+        `Corte Completado (${targetApt.serviceName}) · Cliente: ${targetApt.clientName}`,
+        `DONE-${targetApt.id.slice(-4)}`
+      );
+    }
+
     setAppointments((prev) =>
       prev.map((apt) =>
         apt.id === appointmentId ? { ...apt, status: nextStatus } : apt
@@ -1805,6 +1849,29 @@ export default function App() {
                 </div>
               </div>
             </section>
+
+            {/* MÓDULO 1: FILA VIRTUAL EN TIEMPO REAL ("WALK-IN QUEUE" + MODO PANTALLA TV) */}
+            <WalkInQueueModule
+              brandName={BRAND_NAME}
+              chairs={chairs}
+              services={services}
+              isStaffAuthenticated={Boolean(activeSession)}
+              staffRole={activeSession?.role}
+              assignedChairId={activeSession?.assignedChairId}
+              onAwardLoyaltyPoints={(pts, desc, clientName) =>
+                handleAdjustLoyaltyPoints(
+                  pts,
+                  `${desc} · ${clientName}`,
+                  `WALKIN-${Math.floor(100 + Math.random() * 900)}`
+                )
+              }
+              onInspectClientHairSpec={(clientName) => {
+                setSelectedClientForHairSpec(clientName);
+                setActiveView('perfil');
+              }}
+              autoOpenTvMode={globalTvModeOpen}
+              onCloseTvMode={() => setGlobalTvModeOpen(false)}
+            />
 
             {/* EXPERIENCIA UNIFICADA: MAPA VISUAL DE SILLAS (SOLO LECTURA) + FORMULARIO ÚNICO EN 3 PASOS */}
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -2226,7 +2293,43 @@ export default function App() {
                 </form>
               </div>
             </section>
+
+            {/* MÓDULOS 2, 3 Y 4 EN VISTA CLIENTE: MI FICHA CAPILAR + TARJETA FIDELIDAD QR + PROPINAS 1099 */}
+            <ClientHairProfile
+              chairs={chairs}
+              loyaltyPoints={loyaltyPoints}
+              vipTierName={vipTier.name}
+              vipDiscountLabel={`${Math.round(
+                vipTier.discountRate * 100
+              )}% desc. VIP`}
+              lastTryOnBooking={attachedTryOnBooking}
+              selectedClientNameFromBarber={selectedClientForHairSpec}
+              isStaffAuthenticated={Boolean(activeSession)}
+              staffRole={activeSession?.role}
+              assignedChairId={activeSession?.assignedChairId}
+              onAdjustLoyaltyPoints={handleAdjustLoyaltyPoints}
+            />
           </div>
+        )}
+
+        {/* =====================================================================
+            VISTA A.1B: MI FICHA TÉCNICA DE CORTE, TARJETA DIGITAL QR & PROPINAS 1099
+           ===================================================================== */}
+        {activeView === 'perfil' && (
+          <ClientHairProfile
+            chairs={chairs}
+            loyaltyPoints={loyaltyPoints}
+            vipTierName={vipTier.name}
+            vipDiscountLabel={`${Math.round(
+              vipTier.discountRate * 100
+            )}% desc. VIP`}
+            lastTryOnBooking={attachedTryOnBooking}
+            selectedClientNameFromBarber={selectedClientForHairSpec}
+            isStaffAuthenticated={Boolean(activeSession)}
+            staffRole={activeSession?.role}
+            assignedChairId={activeSession?.assignedChairId}
+            onAdjustLoyaltyPoints={handleAdjustLoyaltyPoints}
+          />
         )}
 
         {/* =====================================================================
@@ -2414,31 +2517,42 @@ export default function App() {
                     </p>
                   </div>
 
-                  {/* Si el usuario autenticado es Admin, puede inspeccionar cualquier estación */}
-                  {activeSession.role === 'admin' && (
-                    <div className="bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-3.5">
-                      <label
-                        htmlFor="adminChairSwitch"
-                        className="block text-[11px] text-[#A1A1AA] mb-1"
-                      >
-                        Modo Supervisor Admin · Cambiar estación:
-                      </label>
-                      <select
-                        id="adminChairSwitch"
-                        value={adminSelectedBarberChairId}
-                        onChange={(e) =>
-                          setAdminSelectedBarberChairId(e.target.value)
-                        }
-                        className="min-h-[40px] px-3 py-1.5 text-xs font-semibold bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6]"
-                      >
-                        {chairs.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            Silla #0{c.number} — {c.barberName}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setGlobalTvModeOpen(true)}
+                      className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] text-xs font-bold flex items-center gap-2 cursor-pointer shadow-lg"
+                    >
+                      <Tv className="w-4 h-4" />
+                      <span>📺 Modo Pantalla TV (Sala de Espera)</span>
+                    </button>
+
+                    {/* Si el usuario autenticado es Admin, puede inspeccionar cualquier estación */}
+                    {activeSession.role === 'admin' && (
+                      <div className="bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-3">
+                        <label
+                          htmlFor="adminChairSwitch"
+                          className="block text-[10px] text-[#A1A1AA] mb-1"
+                        >
+                          Modo Supervisor Admin · Cambiar estación:
+                        </label>
+                        <select
+                          id="adminChairSwitch"
+                          value={adminSelectedBarberChairId}
+                          onChange={(e) =>
+                            setAdminSelectedBarberChairId(e.target.value)
+                          }
+                          className="min-h-[38px] px-3 py-1 text-xs font-semibold bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                        >
+                          {chairs.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              Silla #0{c.number} — {c.barberName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* 1. CONTROL DE DISPONIBILIDAD EN VIVO (INTERRUPTOR GRANDE Y TÁCTIL) */}
@@ -2672,15 +2786,34 @@ export default function App() {
                               </button>
                             </div>
 
-                            <a
-                              href={buildAppointmentWhatsAppUrl(apt)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] text-xs font-bold flex items-center justify-center gap-2 transition-colors"
-                            >
-                              <MessageSquare className="w-4 h-4" />
-                              <span>Enviar Recordatorio Pre-Turno WhatsApp</span>
-                            </a>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedClientForHairSpec(apt.clientName);
+                                  const el = document.getElementById(
+                                    'barber-client-hair-spec'
+                                  );
+                                  if (el) {
+                                    el.scrollIntoView({ behavior: 'smooth' });
+                                  }
+                                }}
+                                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#16161A] border border-[#D9A05B]/50 hover:bg-[#D9A05B] hover:text-[#0B0B0D] text-[#D9A05B] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <FileText className="w-4 h-4" />
+                                <span>📋 Ver Ficha Técnica Capilar</span>
+                              </button>
+
+                              <a
+                                href={buildAppointmentWhatsAppUrl(apt)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                              >
+                                <MessageSquare className="w-4 h-4" />
+                                <span>Recordatorio WhatsApp</span>
+                              </a>
+                            </div>
                           </div>
                         </article>
                       );
@@ -2688,6 +2821,56 @@ export default function App() {
                   </div>
                 )}
               </section>
+
+              {/* 3. FILA WALK-IN EN VIVO + MODO PANTALLA TV PARA EL BARBERO */}
+              <WalkInQueueModule
+                brandName={BRAND_NAME}
+                chairs={chairs}
+                services={services}
+                isStaffAuthenticated={true}
+                staffRole={activeSession.role}
+                assignedChairId={activeBarberChair.id}
+                onAwardLoyaltyPoints={(pts, desc, clientName) =>
+                  handleAdjustLoyaltyPoints(
+                    pts,
+                    `${desc} · ${clientName}`,
+                    `WALKIN-${Math.floor(100 + Math.random() * 900)}`
+                  )
+                }
+                onInspectClientHairSpec={(clientName) => {
+                  setSelectedClientForHairSpec(clientName);
+                  const el = document.getElementById('barber-client-hair-spec');
+                  if (el) el.scrollIntoView({ behavior: 'smooth' });
+                }}
+                autoOpenTvMode={globalTvModeOpen}
+                onCloseTvMode={() => setGlobalTvModeOpen(false)}
+              />
+
+              {/* 4. PORTAL DE PAGOS DE RENTA DE SILLA 1099 (CONECTADO AL REPORTE FISCAL SCRANTON) */}
+              <BoothRentTracker
+                chairId={activeBarberChair.id}
+                chairNumber={activeBarberChair.number}
+                barberName={activeBarberChair.barberName}
+                isAdminInspecting={activeSession.role === 'admin'}
+              />
+
+              {/* 5. FICHA TÉCNICA CAPILAR DEL CLIENTE + ESCÁNER PUNTOS QR + CONFIG PROPINAS 1099 */}
+              <div id="barber-client-hair-spec">
+                <ClientHairProfile
+                  chairs={chairs}
+                  loyaltyPoints={loyaltyPoints}
+                  vipTierName={vipTier.name}
+                  vipDiscountLabel={`${Math.round(
+                    vipTier.discountRate * 100
+                  )}% desc. VIP`}
+                  lastTryOnBooking={attachedTryOnBooking}
+                  selectedClientNameFromBarber={selectedClientForHairSpec}
+                  isStaffAuthenticated={true}
+                  staffRole={activeSession.role}
+                  assignedChairId={activeBarberChair.id}
+                  onAdjustLoyaltyPoints={handleAdjustLoyaltyPoints}
+                />
+              </div>
             </div>
           )}
 
@@ -3922,12 +4105,22 @@ export default function App() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRewardConfirmationModal(null);
+                    setActiveView('perfil');
+                  }}
+                  className="min-h-[44px] px-4 py-2.5 text-xs font-bold bg-[#0B0B0D] border border-[#D9A05B] text-[#D9A05B] hover:bg-[#D9A05B] hover:text-[#0B0B0D] rounded-xl cursor-pointer transition-colors"
+                >
+                  💸 Dejar Propina Directa a mi Barbero
+                </button>
                 {rewardConfirmationModal.whatsappUrl && (
                   <a
                     href={rewardConfirmationModal.whatsappUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="px-5 py-2.5 text-xs font-bold bg-[#22c55e] text-[#0B0B0D] rounded-xl"
+                    className="min-h-[44px] px-5 py-2.5 text-xs font-bold bg-[#22c55e] text-[#0B0B0D] rounded-xl flex items-center"
                   >
                     Abrir Confirmación en WhatsApp
                   </a>
@@ -3935,7 +4128,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setRewardConfirmationModal(null)}
-                  className="px-5 py-2.5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl cursor-pointer"
+                  className="min-h-[44px] px-5 py-2.5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl cursor-pointer"
                 >
                   Entendido
                 </button>

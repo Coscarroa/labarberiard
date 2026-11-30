@@ -722,6 +722,30 @@ export const ScrantonFiscalModule: React.FC<ScrantonFiscalModuleProps> = ({
     } catch {}
   }, [ledgerEntries]);
 
+  // Escuchar pagos de renta de silla reportados desde el Portal del Barbero (BoothRentTracker)
+  useEffect(() => {
+    const syncFromBarberBoothTracker = () => {
+      try {
+        const saved = localStorage.getItem(LEDGER_STORAGE_KEY);
+        if (saved) {
+          setLedgerEntries(JSON.parse(saved));
+        }
+      } catch {}
+    };
+    window.addEventListener(
+      'scranton-booth-rent-updated',
+      syncFromBarberBoothTracker
+    );
+    window.addEventListener('storage', syncFromBarberBoothTracker);
+    return () => {
+      window.removeEventListener(
+        'scranton-booth-rent-updated',
+        syncFromBarberBoothTracker
+      );
+      window.removeEventListener('storage', syncFromBarberBoothTracker);
+    };
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -1676,8 +1700,15 @@ export const ScrantonFiscalModule: React.FC<ScrantonFiscalModuleProps> = ({
                       </div>
                     </td>
 
-                    <td className="py-4 px-3 font-mono-tabular font-bold text-[#22c55e]">
-                      ${collected.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD
+                    <td className="py-4 px-3">
+                      <div className="font-mono-tabular font-bold text-[#22c55e]">
+                        ${collected.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD
+                      </div>
+                      <div className="mt-1">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#22c55e]/15 border border-[#22c55e]/40 text-[10px] font-semibold text-[#22c55e]">
+                          ✅ Al día
+                        </span>
+                      </div>
                     </td>
 
                     <td className="py-4 px-3">
