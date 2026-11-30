@@ -95,7 +95,7 @@ export async function normalizeImageToAspect(
   ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, width, height);
   ctx.restore();
 
-  const quality = options?.quality ?? 0.94;
+  const quality = options?.quality ?? 0.88;
   const dataUrl = canvas.toDataURL('image/jpeg', quality);
 
   const blob = await new Promise<Blob>((resolve, reject) => {
@@ -169,7 +169,7 @@ export async function normalizeVideoFrameToAspect(
   ctx.drawImage(video, sx, sy, sWidth, sHeight, 0, 0, width, height);
   ctx.restore();
 
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.94);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
@@ -178,7 +178,7 @@ export async function normalizeVideoFrameToAspect(
         else reject(new Error('No se pudo exportar la captura facial normalizada.'));
       },
       'image/jpeg',
-      0.94
+      0.88
     );
   });
 

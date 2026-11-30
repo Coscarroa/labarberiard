@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
   Clock,
@@ -13,16 +13,17 @@ import {
   SlidersHorizontal,
   AlertTriangle,
   RotateCw,
+  Loader2,
 } from 'lucide-react';
 import {
   HairStyle,
   HairColorPreference,
   HairStyleFilterCategory,
+  TryOnErrorCode,
 } from '../types/hairstyle';
 import {
   HAIRSTYLES_CATALOG,
   HAIRSTYLE_FILTER_CATEGORIES,
-  PROGRESSIVE_AI_LOADING_STEPS,
 } from '../data/hairstyles';
 
 export interface StyleSelectionStepProps {
@@ -31,12 +32,33 @@ export interface StyleSelectionStepProps {
   colorPreference: HairColorPreference;
   isGenerating: boolean;
   loadingStepIndex: number;
+  errorCode?: TryOnErrorCode | null;
   errorMessage?: string | null;
+  isAutoRetrying?: boolean;
   onSelectStyle: (style: HairStyle) => void;
   onChangeColorPreference: (pref: HairColorPreference) => void;
   onGenerateTryOn: () => void;
   onBackToCamera: () => void;
 }
+
+const TIMED_LOADING_STAGES: Array<{
+  rangeLabel: string;
+  message: string;
+}> = [
+  {
+    rangeLabel: '0–5s',
+    message: 'Conectando con motor de visión capilar...',
+  },
+  {
+    rangeLabel: '5–15s',
+    message: 'Analizando contorno facial y línea de cerquillo...',
+  },
+  {
+    rangeLabel: '15–30s+',
+    message:
+      'Transfiriendo textura y degradado (esto puede tomar unos segundos si el servidor estaba en reposo)...',
+  },
+];
 
 export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
   userPhotoUrl,
@@ -44,7 +66,9 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
   colorPreference,
   isGenerating,
   loadingStepIndex,
+  errorCode,
   errorMessage,
+  isAutoRetrying = false,
   onSelectStyle,
   onChangeColorPreference,
   onGenerateTryOn,
@@ -52,15 +76,97 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
 }) => {
   const [activeCategory, setActiveCategory] =
     useState<HairStyleFilterCategory>('Todos');
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [internalAutoRetrying, setInternalAutoRetrying] = useState<boolean>(false);
+  const [autoRetryCountdown, setAutoRetryCountdown] = useState<number>(0);
+  const hasAutoRetriedForAttemptRef = useRef<boolean>(false);
 
   const filteredStyles =
     activeCategory === 'Todos'
       ? HAIRSTYLES_CATALOG
       : HAIRSTYLES_CATALOG.filter((style) => style.category === activeCategory);
 
-  const progressPercentage = isGenerating
-    ? Math.min(100, Math.round(((loadingStepIndex + 1) / PROGRESSIVE_AI_LOADING_STEPS.length) * 100))
+  // Reloj de progreso dinámico (0 a 40s) mientras isGenerating está activo
+  useEffect(() => {
+    if (!isGenerating) {
+      setElapsedSeconds(0);
+      return;
+    }
+
+    const startedAt = Date.now();
+    const intervalId = window.setInterval(() => {
+      const secs = Math.floor((Date.now() - startedAt) / 1000);
+      setElapsedSeconds(secs);
+    }, 400);
+
+    return () => window.clearInterval(intervalId);
+  }, [isGenerating]);
+
+  // Auto-Retry Silencioso si el backend devolvió error de Cold Start (SPACE_SLEEPING)
+  // y el padre no lo está reintentando ya por su cuenta
+  useEffect(() => {
+    if (
+      !isGenerating &&
+      !isAutoRetrying &&
+      errorMessage &&
+      errorCode === 'SPACE_SLEEPING' &&
+      !hasAutoRetriedForAttemptRef.current
+    ) {
+      hasAutoRetriedForAttemptRef.current = true;
+      setInternalAutoRetrying(true);
+      setAutoRetryCountdown(4);
+
+      const tickInterval = window.setInterval(() => {
+        setAutoRetryCountdown((prev) => (prev > 1 ? prev - 1 : 1));
+      }, 1000);
+
+      const retryTimer = window.setTimeout(() => {
+        window.clearInterval(tickInterval);
+        setInternalAutoRetrying(false);
+        setAutoRetryCountdown(0);
+        onGenerateTryOn();
+      }, 4000);
+
+      return () => {
+        window.clearInterval(tickInterval);
+        window.clearTimeout(retryTimer);
+      };
+    }
+  }, [isGenerating, isAutoRetrying, errorMessage, errorCode, onGenerateTryOn]);
+
+  // Determinar etapa dinámica según segundos transcurridos (0-5s, 5-15s, 15-30s+)
+  const computedStageIndex =
+    elapsedSeconds < 5
+      ? 0
+      : elapsedSeconds < 15
+      ? 1
+      : 2;
+  const activeStageIndex = Math.max(
+    computedStageIndex,
+    Math.min(loadingStepIndex, TIMED_LOADING_STAGES.length - 1)
+  );
+  const currentStageMessage =
+    isAutoRetrying || internalAutoRetrying
+      ? `El servidor estaba en reposo (Cold Start). Reintentando automáticamente${
+          autoRetryCountdown > 0 ? ` en ${autoRetryCountdown}s` : ''
+        }...`
+      : TIMED_LOADING_STAGES[activeStageIndex]?.message ||
+        TIMED_LOADING_STAGES[0].message;
+
+  const isBusy = isGenerating || isAutoRetrying || internalAutoRetrying;
+
+  // Porcentaje animado suave hasta 96% durante los ~40 segundos de inferencia
+  const progressPercentage = isBusy
+    ? Math.min(96, Math.max(12, Math.round((elapsedSeconds / 38) * 90) + 12))
     : 0;
+
+  const handleStartManualAttempt = () => {
+    if (isBusy) return;
+    // Permite que un nuevo intento manual del usuario disponga de 1 auto-retry limpio si el servidor vuelve a dormir
+    hasAutoRetriedForAttemptRef.current = false;
+    setInternalAutoRetrying(false);
+    onGenerateTryOn();
+  };
 
   return (
     <div className="space-y-10">
@@ -81,8 +187,8 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
           <button
             type="button"
             onClick={onBackToCamera}
-            disabled={isGenerating}
-            className="self-start md:self-auto min-h-[42px] px-4 py-2 text-xs font-semibold bg-[#0B0B0D] text-[#A1A1AA] hover:text-[#F4F4F6] border border-[#2E2E38] rounded-xl hover:border-[#D9A05B] transition-colors flex items-center gap-2 cursor-pointer"
+            disabled={isBusy}
+            className="self-start md:self-auto min-h-[42px] px-4 py-2 text-xs font-semibold bg-[#0B0B0D] text-[#A1A1AA] hover:text-[#F4F4F6] border border-[#2E2E38] rounded-xl hover:border-[#D9A05B] transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Camera className="w-3.5 h-3.5 text-[#D9A05B]" />
             <span>Cambiar fotografía</span>
@@ -98,7 +204,7 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
                 Tu rostro
               </span>
               <span className="text-xs font-mono-tabular text-[#22c55e]">
-                Base original
+                Base original · 768×1024
               </span>
             </div>
             <div className="relative aspect-[3/4] w-full bg-[#0B0B0D] overflow-hidden">
@@ -165,9 +271,9 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
             <div className="grid grid-cols-2 gap-2 sm:w-80">
               <button
                 type="button"
-                disabled={isGenerating}
+                disabled={isBusy}
                 onClick={() => onChangeColorPreference('natural')}
-                className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-semibold border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                   colorPreference === 'natural'
                     ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B]'
                     : 'bg-[#16161A] text-[#A1A1AA] border-[#2E2E38] hover:text-[#F4F4F6]'
@@ -177,9 +283,9 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
               </button>
               <button
                 type="button"
-                disabled={isGenerating}
+                disabled={isBusy}
                 onClick={() => onChangeColorPreference('style')}
-                className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-semibold border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                   colorPreference === 'style'
                     ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B]'
                     : 'bg-[#16161A] text-[#A1A1AA] border-[#2E2E38] hover:text-[#F4F4F6]'
@@ -190,8 +296,8 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
             </div>
           </div>
 
-          {/* Mensaje claro de error y reintento si el servidor gratuito de IA tarda o falla */}
-          {errorMessage && !isGenerating && (
+          {/* Cuadro rojo de error: se oculta inmediatamente en cuanto inicia un intento o auto-retry */}
+          {errorMessage && !isBusy && (
             <div
               role="alert"
               className="p-5 rounded-2xl bg-[#ef4444]/10 border border-[#ef4444]/50 space-y-3"
@@ -199,8 +305,15 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
               <div className="flex items-start gap-3">
                 <AlertTriangle className="w-5 h-5 text-[#ef4444] shrink-0 mt-0.5" />
                 <div className="space-y-1 text-xs">
-                  <div className="font-semibold text-[#fca5a5]">
-                    No se pudo completar la transferencia capilar en este intento
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-[#fca5a5]">
+                      No se pudo completar la transferencia capilar en este intento
+                    </span>
+                    {errorCode && (
+                      <span className="px-2 py-0.5 rounded bg-[#ef4444]/20 border border-[#ef4444]/40 font-mono-tabular text-[10px] text-[#fca5a5]">
+                        {errorCode}
+                      </span>
+                    )}
                   </div>
                   <p className="text-[#e4e4e7] leading-relaxed">{errorMessage}</p>
                 </div>
@@ -208,8 +321,9 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={onGenerateTryOn}
-                  className="min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] transition-colors flex items-center gap-2 cursor-pointer"
+                  disabled={isBusy}
+                  onClick={handleStartManualAttempt}
+                  className="min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                   <span>Reintentar con {selectedStyle.name}</span>
@@ -218,17 +332,20 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
             </div>
           )}
 
-          {/* Estado de Carga Progresivo Elegante o Botón Principal Dorado */}
-          {isGenerating ? (
+          {/* Estado de Carga Inteligente por Etapas (0-5s, 5-15s, 15-30s+) */}
+          {isBusy && (
             <div className="p-6 rounded-2xl bg-[#0B0B0D] border-2 border-[#D9A05B] space-y-4">
-              <div className="flex items-center justify-between text-xs font-mono-tabular">
-                <span className="text-[#D9A05B] font-semibold">
-                  PROCESANDO TRANSFERENCIA CAPILAR FOTORREALISTA (768×1024)
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2.5 text-[#D9A05B] font-semibold">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>{currentStageMessage}</span>
+                </div>
+                <span className="text-[#F4F4F6] font-mono-tabular font-bold">
+                  {elapsedSeconds}s · {progressPercentage}%
                 </span>
-                <span className="text-[#F4F4F6] font-bold">{progressPercentage}%</span>
               </div>
 
-              {/* Barra de Progreso Fluida */}
+              {/* Barra de Progreso Animada */}
               <div className="w-full h-2.5 bg-[#16161A] rounded-full overflow-hidden border border-[#26262E]">
                 <div
                   className="h-full bg-[#D9A05B] transition-all duration-500 ease-out"
@@ -236,15 +353,15 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
                 />
               </div>
 
-              {/* Pasos Reales Progresivos */}
+              {/* Etapas de Tiempo Reales */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                {PROGRESSIVE_AI_LOADING_STEPS.map((stepLabel, idx) => {
-                  const isDone = idx < loadingStepIndex;
-                  const isCurrent = idx === loadingStepIndex;
+                {TIMED_LOADING_STAGES.map((stage, idx) => {
+                  const isDone = idx < activeStageIndex;
+                  const isCurrent = idx === activeStageIndex;
                   return (
                     <div
-                      key={stepLabel}
-                      className={`px-3.5 py-2.5 rounded-xl border text-xs transition-all flex items-center gap-2 ${
+                      key={stage.rangeLabel}
+                      className={`px-3.5 py-2.5 rounded-xl border text-xs transition-all flex flex-col gap-0.5 ${
                         isCurrent
                           ? 'bg-[#D9A05B]/15 border-[#D9A05B] text-[#F4F4F6] font-semibold'
                           : isDone
@@ -252,22 +369,40 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
                           : 'bg-[#16161A] border-[#26262E] text-[#71717A]'
                       }`}
                     >
-                      <span className="truncate">{stepLabel}</span>
+                      <span className="text-[10px] font-mono-tabular uppercase opacity-80">
+                        Etapa {idx + 1} ({stage.rangeLabel})
+                      </span>
+                      <span className="leading-snug">{stage.message}</span>
                     </div>
                   );
                 })}
               </div>
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={onGenerateTryOn}
-              className="w-full min-h-[56px] px-8 py-4 text-base font-semibold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] transition-all flex items-center justify-center gap-2.5 cursor-pointer shadow-xl"
-            >
-              <Sparkles className="w-5 h-5" />
-              <span>✨ Probar {selectedStyle.name} con IA</span>
-            </button>
           )}
+
+          {/* Botón Principal Dorado (se deshabilita mientras está cargando o en auto-retry) */}
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={handleStartManualAttempt}
+            className={`w-full min-h-[56px] px-8 py-4 text-base font-semibold rounded-xl transition-all flex items-center justify-center gap-2.5 shadow-xl ${
+              isBusy
+                ? 'bg-[#26262E] text-[#A1A1AA] border border-[#3F3F46] cursor-not-allowed opacity-75'
+                : 'bg-[#D9A05B] text-[#0B0B0D] hover:bg-[#E5B26F] cursor-pointer'
+            }`}
+          >
+            {isBusy ? (
+              <>
+                <Loader2 className="w-5 h-5 animate-spin text-[#D9A05B]" />
+                <span>Procesando {selectedStyle.name} con IA...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-5 h-5" />
+                <span>✨ Probar {selectedStyle.name} con IA</span>
+              </>
+            )}
+          </button>
         </div>
       </div>
 
@@ -293,8 +428,9 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
                 <button
                   key={category}
                   type="button"
+                  disabled={isBusy}
                   onClick={() => setActiveCategory(category)}
-                  className={`min-h-[38px] px-4 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                  className={`min-h-[38px] px-4 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer disabled:opacity-50 ${
                     active
                       ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B]'
                       : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E] hover:border-[#D9A05B]/50 hover:text-[#F4F4F6]'
@@ -315,9 +451,9 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
               <button
                 key={style.id}
                 type="button"
-                disabled={isGenerating}
+                disabled={isBusy}
                 onClick={() => onSelectStyle(style)}
-                className={`group text-left rounded-2xl overflow-hidden border-2 transition-all flex flex-col justify-between bg-[#0B0B0D] cursor-pointer ${
+                className={`group text-left rounded-2xl overflow-hidden border-2 transition-all flex flex-col justify-between bg-[#0B0B0D] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                   isSelected
                     ? 'border-[#D9A05B] ring-2 ring-[#D9A05B]/30'
                     : 'border-[#26262E] hover:border-[#D9A05B]/60'
@@ -390,15 +526,14 @@ export const StyleSelectionStep: React.FC<StyleSelectionStepProps> = ({
           </summary>
           <div className="mt-3 p-4 rounded-xl bg-[#0B0B0D] border border-[#26262E] font-mono-tabular text-[11px] space-y-1.5 text-[#A1A1AA]">
             <div>
-              <strong className="text-[#D9A05B]">Motor IA:</strong> AIRI-Institute/HairFastGAN (@gradio/client)
+              <strong className="text-[#D9A05B]">Motor IA Nivel 1:</strong> AIRI-Institute/HairFastGAN (@gradio/client · Blob handle_file)
+            </div>
+            <div>
+              <strong className="text-[#D9A05B]">Motor IA Nivel 2 (Respaldo):</strong> Hugging Face Open-Source Hair Editing / Inference API
             </div>
             <div>
               <strong className="text-[#D9A05B]">Referencia Activa:</strong>{' '}
-              {selectedStyle.technicalConfig.hairFastGanRef} (Align: {selectedStyle.technicalConfig.alignMode})
-            </div>
-            <div>
-              <strong className="text-[#D9A05B]">Descriptor interno:</strong>{' '}
-              {selectedStyle.technicalConfig.inpaintingPrompt}
+              {selectedStyle.technicalConfig.hairFastGanRef} (768×1024 JPEG q=0.88)
             </div>
           </div>
         </details>

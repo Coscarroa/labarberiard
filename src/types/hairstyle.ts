@@ -47,7 +47,8 @@ export interface TryOnState {
   generatedImageUrl: string | null;
   isGenerating: boolean;
   loadingStepIndex: number;
-  generationSource: 'hairfastgan-live' | null;
+  generationSource: TryOnEngineSource | null;
+  errorCode?: TryOnErrorCode | null;
   errorMessage: string | null;
 }
 
@@ -79,13 +80,26 @@ export interface GenerateHairstyleApiRequest {
   negativePrompt?: string;
 }
 
+export type TryOnErrorCode =
+  | 'SPACE_SLEEPING'
+  | 'QUEUE_FULL'
+  | 'INVALID_IMAGE'
+  | 'SERVER_UNAVAILABLE';
+
+export type TryOnEngineSource =
+  | 'hairfastgan-live'
+  | 'hf-fallback-space'
+  | 'hf-inference-api';
+
 export interface GenerateHairstyleApiResponse {
   success: boolean;
   resultImageUrl: string;
   width?: number;
   height?: number;
-  source: 'hairfastgan-live';
+  source: TryOnEngineSource;
   executionTimeMs: number;
   retryable?: boolean;
+  code?: TryOnErrorCode;
   message?: string;
 }
+

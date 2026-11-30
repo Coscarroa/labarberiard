@@ -7,12 +7,15 @@ import React, { useState } from 'react';
 import {
   BellRing,
   ShoppingBag,
-  Sparkles,
   X,
   ChevronRight,
   Crown,
   PanelLeftClose,
   PanelLeftOpen,
+  Lock,
+  LogOut,
+  ShieldCheck,
+  UserCheck,
 } from 'lucide-react';
 import {
   BarberChairIcon,
@@ -21,6 +24,7 @@ import {
   ClipperCalendarIcon,
   BarberPoleIcon,
 } from './BarberIcons';
+import { ActiveSession } from '../types/auth';
 
 export type NavSectionId = 'cliente' | 'tryon' | 'barbero' | 'admin' | 'tienda';
 
@@ -35,6 +39,9 @@ export interface ResponsiveNavbarProps {
   cartTotalQty: number;
   watchedChairsCount: number;
   pushHistoryCount: number;
+  activeSession: ActiveSession | null;
+  onOpenStaffLoginModal: () => void;
+  onLogoutStaff: () => void;
   onOpenLoyaltyModal: () => void;
   onOpenCartDrawer: () => void;
   onOpenPushHistoryModal: () => void;
@@ -51,36 +58,43 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
   loyaltyPoints,
   vipTierName,
   cartTotalQty,
-  watchedChairsCount,
-  pushHistoryCount,
+  activeSession,
+  onOpenStaffLoginModal,
+  onLogoutStaff,
   onOpenLoyaltyModal,
   onOpenCartDrawer,
-  onOpenPushHistoryModal,
-  onSimulatePushNow,
   onJumpToBookingSection,
 }) => {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [tabletRailExpanded, setTabletRailExpanded] = useState(false);
 
-  const navItems: Array<{
+  const isBarberOrAdmin =
+    activeSession?.role === 'barber' || activeSession?.role === 'admin';
+  const isAdmin = activeSession?.role === 'admin';
+
+  // Pestañas públicas siempre visibles + pestañas internas estrictamente filtradas por Rol (RBAC)
+  const allNavItems: Array<{
     id: NavSectionId;
     label: string;
     shortLabel: string;
     description: string;
+    visible: boolean;
     icon: React.FC<{ className?: string; active?: boolean }>;
   }> = [
     {
       id: 'cliente',
-      label: 'Mapa & Reservas',
-      shortLabel: 'Mapa',
-      description: 'Plano interactivo de sillas y reservas',
+      label: 'Inicio & Reserva Rápida',
+      shortLabel: 'Reservar',
+      description: 'Mapa de sillas en tiempo real y reserva en 3 pasos',
+      visible: true,
       icon: BarberChairIcon,
     },
     {
       id: 'tryon',
       label: 'Prueba Virtual IA',
       shortLabel: 'Prueba IA',
-      description: 'Espejo inteligente con fotos reales',
+      description: 'Espejo inteligente con tu rostro real',
+      visible: true,
       icon: StraightRazorMirrorIcon,
     },
     {
@@ -88,23 +102,28 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
       label: 'Catálogo & Grooming',
       shortLabel: 'Catálogo',
       description: 'Cortes de autor y productos Caballero Lab',
+      visible: true,
       icon: ScissorsCombIcon,
     },
     {
       id: 'barbero',
-      label: 'Agenda Barberos',
-      shortLabel: 'Barberos',
-      description: 'Disponibilidad en vivo y avisos WhatsApp',
+      label: 'Mi Silla · Barberos',
+      shortLabel: 'Mi Silla',
+      description: 'Control de disponibilidad y agenda asignada',
+      visible: isBarberOrAdmin,
       icon: ClipperCalendarIcon,
     },
     {
       id: 'admin',
-      label: 'Admin & Semana',
+      label: 'Admin & Configuración',
       shortLabel: 'Admin',
-      description: 'Calendario semanal y catálogo CRUD',
+      description: 'Usuarios RBAC, plano Drag & Drop y agenda global',
+      visible: isAdmin,
       icon: BarberPoleIcon,
     },
   ];
+
+  const navItems = allNavItems.filter((item) => item.visible);
 
   const handleBookNowClick = () => {
     onSelectView('cliente');
@@ -117,18 +136,17 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
   return (
     <>
       {/* =====================================================================
-          1. BARRA SUPERIOR ADAPTATIVA (GLASSMORPHISM EN LAPTOP/TABLET + COMPACTA EN MÓVIL)
+          1. BARRA SUPERIOR ADAPTATIVA (VISTA PÚBLICA LIMPIA + CANDADO ACCESO EQUIPO)
          ===================================================================== */}
-      <header className="sticky top-0 z-40 backdrop-blur-md bg-[#0B0B0D]/90 border-b border-[#26262E] transition-all">
+      <header className="sticky top-0 z-40 backdrop-blur-md bg-[#0B0B0D]/92 border-b border-[#26262E] transition-all">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="min-h-[68px] py-2.5 flex items-center justify-between gap-3">
+          <div className="min-h-[72px] py-3 flex items-center justify-between gap-3">
             {/* Izquierda: Botón Rail Tablet + Logo + Indicador de Sillas Libres en Vivo */}
             <div className="flex items-center gap-3 min-w-0">
-              {/* Botón para expandir Sidebar Rail en Tablets (641px - 1024px) */}
               <button
                 type="button"
                 onClick={() => setTabletRailExpanded((prev) => !prev)}
-                className="hidden md:flex lg:hidden min-h-[48px] min-w-[48px] items-center justify-center rounded-xl bg-[#16161A] border border-[#26262E] text-[#D9A05B] hover:border-[#D9A05B] cursor-pointer"
+                className="hidden md:flex lg:hidden min-h-[46px] min-w-[46px] items-center justify-center rounded-xl bg-[#16161A] border border-[#26262E] text-[#D9A05B] hover:border-[#D9A05B] cursor-pointer"
                 aria-label="Alternar menú lateral de tablet"
               >
                 {tabletRailExpanded ? (
@@ -151,28 +169,24 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                 </div>
               </button>
 
-              {/* Indicador Dinámico en Vivo: 🟢 X Sillas Libres */}
-              <button
-                type="button"
-                onClick={onSimulatePushNow}
-                title="Toca para probar notificación Push de Silla Libre"
-                className="min-h-[38px] sm:min-h-[42px] px-3 py-1.5 rounded-xl bg-[#16161A] border border-[#22C55E]/40 hover:border-[#22C55E] flex items-center gap-2 shrink-0 cursor-pointer transition-all"
+              {/* Indicador Limpio de Sillas Libres */}
+              <div
+                onClick={() => onSelectView('cliente')}
+                className="min-h-[38px] sm:min-h-[42px] px-3.5 py-1.5 rounded-xl bg-[#16161A] border border-[#22C55E]/40 flex items-center gap-2 shrink-0 cursor-pointer"
               >
                 <span className="relative flex h-2.5 w-2.5">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#22C55E] opacity-75" />
                   <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#22C55E]" />
                 </span>
                 <span className="text-xs font-mono-tabular font-semibold text-[#F4F4F6]">
-                  {freeChairsCount}{' '}
-                  <span className="hidden sm:inline">
-                    {freeChairsCount === 1 ? 'Silla Libre' : 'Sillas Libres'}
-                  </span>
+                  {freeChairsCount}/{totalChairsCount}{' '}
+                  <span className="hidden sm:inline">Sillas Libres</span>
                   <span className="sm:hidden">Libres</span>
                 </span>
-              </button>
+              </div>
             </div>
 
-            {/* Centro (Solo Laptop/Escritorio > 1024px): Enlaces con Iconos SVG de Barbería y Píldora Dorada Activa */}
+            {/* Centro (Laptop/Escritorio > 1024px): Pestañas según rol */}
             <nav
               aria-label="Navegación Principal de Escritorio"
               className="hidden lg:flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#16161A] border border-[#26262E]"
@@ -185,37 +199,26 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => onSelectView(item.id)}
-                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
                       isActive
-                        ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-[0_0_20px_rgba(217,160,91,0.35)]'
+                        ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-[0_0_20px_rgba(217,160,91,0.3)] font-bold'
                         : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-[#0B0B0D]/60'
                     }`}
                   >
-                    <Icon className="w-4 h-4" active={isActive} />
+                    <Icon className="w-4 h-4 shrink-0" active={isActive} />
                     <span>{item.label}</span>
                   </button>
                 );
               })}
             </nav>
 
-            {/* Derecha: Acciones Rápidas (VIP, Carrito, Push y CTA "Reservar Turno") */}
+            {/* Derecha: VIP, Carrito y Candado Discreto "Acceso Equipo" (o Sesión Activa Staff) */}
             <div className="flex items-center gap-2 shrink-0">
-              {/* Botón Historial Push */}
-              <button
-                type="button"
-                onClick={onOpenPushHistoryModal}
-                title="Monitor de Notificaciones Web Push"
-                className="hidden sm:flex min-h-[44px] px-3 py-2 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs font-mono-tabular text-[#D9A05B] items-center gap-1.5 cursor-pointer"
-              >
-                <BellRing className="w-4 h-4" />
-                <span>{watchedChairsCount}</span>
-              </button>
-
-              {/* Botón Nivel VIP */}
+              {/* Nivel VIP del Cliente */}
               <button
                 type="button"
                 onClick={onOpenLoyaltyModal}
-                className="min-h-[44px] px-3 py-2 rounded-xl bg-[#16161A] border border-[#D9A05B]/40 hover:border-[#D9A05B] text-xs font-mono-tabular text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#16161A] border border-[#D9A05B]/40 hover:border-[#D9A05B] text-xs font-mono-tabular text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Crown className="w-4 h-4 text-[#D9A05B]" />
                 <span className="hidden md:inline font-semibold text-[#D9A05B]">
@@ -224,11 +227,11 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                 <span className="font-bold">{loyaltyPoints}</span>
               </button>
 
-              {/* Botón Carrito Grooming */}
+              {/* Carrito Grooming */}
               <button
                 type="button"
                 onClick={onOpenCartDrawer}
-                className="min-h-[44px] px-3 py-2 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs font-mono-tabular text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs font-mono-tabular text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <ShoppingBag className="w-4 h-4 text-[#D9A05B]" />
                 <span className="px-1.5 py-0.5 rounded-md bg-[#D9A05B] text-[#0B0B0D] font-bold text-[11px]">
@@ -236,15 +239,49 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                 </span>
               </button>
 
-              {/* CTA Destacado en Laptop/Tablet: "Reservar Turno" */}
-              <button
-                type="button"
-                onClick={handleBookNowClick}
-                className="hidden sm:flex min-h-[44px] px-4 py-2.5 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] text-xs font-bold items-center gap-2 shadow-lg cursor-pointer transition-all"
-              >
-                <ClipperCalendarIcon className="w-4 h-4" active />
-                <span>Reservar Turno</span>
-              </button>
+              {/* Acceso Staff (Candado discreto) o Badge de Sesión Activa */}
+              {activeSession ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectView(
+                        activeSession.role === 'admin' ? 'admin' : 'barbero'
+                      )
+                    }
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#D9A05B]/15 border border-[#D9A05B] text-xs font-semibold text-[#D9A05B] flex items-center gap-2 cursor-pointer"
+                  >
+                    {activeSession.role === 'admin' ? (
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <UserCheck className="w-4 h-4 shrink-0" />
+                    )}
+                    <span className="hidden sm:inline truncate max-w-[130px]">
+                      {activeSession.fullName}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-[#D9A05B] text-[#0B0B0D] text-[10px] font-mono-tabular uppercase font-bold">
+                      {activeSession.role === 'admin' ? 'Admin' : 'Barbero'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onLogoutStaff}
+                    title="Cerrar sesión de equipo"
+                    className="min-h-[44px] min-w-[44px] px-2.5 py-2 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#ef4444] text-[#A1A1AA] hover:text-[#ef4444] flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenStaffLoginModal}
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Lock className="w-3.5 h-3.5 text-[#D9A05B]" />
+                  <span className="hidden sm:inline">Acceso Equipo</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -262,7 +299,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectView(item.id)}
-                  className={`min-h-[48px] px-4 py-2.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-2.5 shrink-0 snap-start cursor-pointer ${
+                  className={`min-h-[46px] px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2.5 shrink-0 snap-start cursor-pointer ${
                     isActive
                       ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-md font-bold'
                       : 'bg-[#16161A] text-[#A1A1AA] border border-[#26262E] hover:text-[#F4F4F6]'
@@ -295,14 +332,10 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
         aria-label="Navegación Inferior Móvil"
         className="md:hidden fixed bottom-0 inset-x-0 z-50 backdrop-blur-xl bg-[#0B0B0D]/95 border-t border-[#26262E] px-2 py-1.5 safe-area-bottom shadow-[0_-10px_30px_rgba(0,0,0,0.65)]"
       >
-        <div className="grid grid-cols-5 gap-1 max-w-md mx-auto">
-          {/* Acceso 1: Inicio / Mapa en Vivo (Silla Clásica) */}
+        <div className="grid grid-cols-4 gap-1 max-w-md mx-auto">
           <button
             type="button"
-            onClick={() => {
-              onSelectView('cliente');
-              setMobileDrawerOpen(false);
-            }}
+            onClick={handleBookNowClick}
             className={`min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
               activeView === 'cliente' && !mobileDrawerOpen
                 ? 'text-[#D9A05B] bg-[#D9A05B]/12 font-bold'
@@ -313,10 +346,9 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
               className="w-5 h-5"
               active={activeView === 'cliente' && !mobileDrawerOpen}
             />
-            <span className="text-[10px] leading-none">Mapa</span>
+            <span className="text-[10px] leading-none">Reservar</span>
           </button>
 
-          {/* Acceso 2: Prueba Virtual IA (Navaja Barbera / Espejo) */}
           <button
             type="button"
             onClick={() => {
@@ -336,17 +368,6 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
             <span className="text-[10px] leading-none">Prueba IA</span>
           </button>
 
-          {/* Acceso 3: Reservas y Calendario (Máquina Clipper) */}
-          <button
-            type="button"
-            onClick={handleBookNowClick}
-            className="min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer bg-[#D9A05B] text-[#0B0B0D] font-bold shadow-[0_0_15px_rgba(217,160,91,0.4)]"
-          >
-            <ClipperCalendarIcon className="w-5 h-5" active />
-            <span className="text-[10px] leading-none">Reservar</span>
-          </button>
-
-          {/* Acceso 4: Catálogo & Grooming (Tijeras y Peine) */}
           <button
             type="button"
             onClick={() => {
@@ -366,10 +387,15 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
             <span className="text-[10px] leading-none">Catálogo</span>
           </button>
 
-          {/* Acceso 5: Más / Barberos & Admin (Barber Pole Animado) */}
           <button
             type="button"
-            onClick={() => setMobileDrawerOpen((prev) => !prev)}
+            onClick={() => {
+              if (activeSession) {
+                setMobileDrawerOpen((prev) => !prev);
+              } else {
+                onOpenStaffLoginModal();
+              }
+            }}
             className={`min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
               mobileDrawerOpen ||
               activeView === 'barbero' ||
@@ -378,23 +404,29 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                 : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
             }`}
           >
-            <BarberPoleIcon
-              className="w-5 h-5"
-              active={
-                mobileDrawerOpen ||
-                activeView === 'barbero' ||
-                activeView === 'admin'
-              }
-            />
-            <span className="text-[10px] leading-none">Más / Admin</span>
+            {activeSession ? (
+              <BarberPoleIcon
+                className="w-5 h-5"
+                active={
+                  mobileDrawerOpen ||
+                  activeView === 'barbero' ||
+                  activeView === 'admin'
+                }
+              />
+            ) : (
+              <Lock className="w-5 h-5 text-[#D9A05B]" />
+            )}
+            <span className="text-[10px] leading-none">
+              {activeSession ? 'Equipo' : 'Acceso'}
+            </span>
           </button>
         </div>
       </nav>
 
       {/* =====================================================================
-          4. DRAWER DESLIZABLE INFERIOR EN MÓVIL ("MÁS / BARBEROS & ADMIN")
+          4. DRAWER MÓVIL PARA STAFF AUTENTICADO (BARBERO / ADMIN)
          ===================================================================== */}
-      {mobileDrawerOpen && (
+      {mobileDrawerOpen && activeSession && (
         <div className="md:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/75 backdrop-blur-xs">
           <div className="bg-[#16161A] border-t-2 border-[#D9A05B] rounded-t-3xl p-5 pb-24 space-y-4 max-h-[82vh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-[#26262E]">
@@ -402,10 +434,10 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                 <BarberPoleIcon className="w-5 h-5 text-[#D9A05B]" active />
                 <div>
                   <h3 className="font-display text-xl font-bold text-[#F4F4F6]">
-                    Panel de Barberos y Operaciones
+                    {activeSession.fullName}
                   </h3>
-                  <p className="text-xs text-[#A1A1AA]">
-                    {freeChairsCount} de {totalChairsCount} estaciones disponibles ahora
+                  <p className="text-xs text-[#D9A05B] font-mono-tabular uppercase">
+                    Rol: {activeSession.role === 'admin' ? 'Administrador' : 'Barbero'}
                   </p>
                 </div>
               </div>
@@ -420,87 +452,78 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
             </div>
 
             <div className="space-y-2.5">
-              {/* Opción: Panel Barberos & Recepción */}
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectView('barbero');
-                  setMobileDrawerOpen(false);
-                }}
-                className={`w-full min-h-[56px] p-4 rounded-2xl border text-left flex items-center justify-between transition-all cursor-pointer ${
-                  activeView === 'barbero'
-                    ? 'bg-[#0B0B0D] border-2 border-[#D9A05B]'
-                    : 'bg-[#0B0B0D]/80 border-[#26262E]'
-                }`}
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#D9A05B]/15 text-[#D9A05B] flex items-center justify-center">
-                    <ClipperCalendarIcon className="w-5 h-5" active />
-                  </div>
-                  <div>
-                    <div className="text-sm font-bold text-[#F4F4F6]">
-                      Mi Silla · Agenda de Barberos
+              {isBarberOrAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectView('barbero');
+                    setMobileDrawerOpen(false);
+                  }}
+                  className={`w-full min-h-[56px] p-4 rounded-2xl border text-left flex items-center justify-between transition-all cursor-pointer ${
+                    activeView === 'barbero'
+                      ? 'bg-[#0B0B0D] border-2 border-[#D9A05B]'
+                      : 'bg-[#0B0B0D]/80 border-[#26262E]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-10 h-10 rounded-xl bg-[#D9A05B]/15 text-[#D9A05B] flex items-center justify-center">
+                      <ClipperCalendarIcon className="w-5 h-5" active />
                     </div>
-                    <div className="text-xs text-[#A1A1AA]">
-                      Cambiar estado en 1 clic y avisar turno por WhatsApp
+                    <div>
+                      <div className="text-sm font-bold text-[#F4F4F6]">
+                        Módulo de Barberos · Mi Silla
+                      </div>
+                      <div className="text-xs text-[#A1A1AA]">
+                        Disponibilidad en vivo y citas asignadas
+                      </div>
                     </div>
                   </div>
-                </div>
-                <ChevronRight className="w-5 h-5 text-[#D9A05B]" />
-              </button>
+                  <ChevronRight className="w-5 h-5 text-[#D9A05B]" />
+                </button>
+              )}
 
-              {/* Opción: Administración & Calendario Semanal */}
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectView('admin');
-                  setMobileDrawerOpen(false);
-                }}
-                className={`w-full min-h-[56px] p-4 rounded-2xl border text-left flex items-center justify-between transition-all cursor-pointer ${
-                  activeView === 'admin'
-                    ? 'bg-[#0B0B0D] border-2 border-[#D9A05B]'
-                    : 'bg-[#0B0B0D]/80 border-[#26262E]'
-                }`}
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#D9A05B]/15 text-[#D9A05B] flex items-center justify-center">
-                    <BarberPoleIcon className="w-5 h-5" active />
-                  </div>
-                  <div>
-                    <div className="text-sm font-bold text-[#F4F4F6]">
-                      Administración &amp; Calendario Semanal
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectView('admin');
+                    setMobileDrawerOpen(false);
+                  }}
+                  className={`w-full min-h-[56px] p-4 rounded-2xl border text-left flex items-center justify-between transition-all cursor-pointer ${
+                    activeView === 'admin'
+                      ? 'bg-[#0B0B0D] border-2 border-[#D9A05B]'
+                      : 'bg-[#0B0B0D]/80 border-[#26262E]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-10 h-10 rounded-xl bg-[#D9A05B]/15 text-[#D9A05B] flex items-center justify-center">
+                      <BarberPoleIcon className="w-5 h-5" active />
                     </div>
-                    <div className="text-xs text-[#A1A1AA]">
-                      Carga de trabajo por día/barbero y catálogo CRUD
+                    <div>
+                      <div className="text-sm font-bold text-[#F4F4F6]">
+                        Módulo Admin &amp; Configuración General
+                      </div>
+                      <div className="text-xs text-[#A1A1AA]">
+                        Gestión de Usuarios (CRUD), Mapa Drag &amp; Drop y Horarios
+                      </div>
                     </div>
                   </div>
-                </div>
-                <ChevronRight className="w-5 h-5 text-[#D9A05B]" />
-              </button>
+                  <ChevronRight className="w-5 h-5 text-[#D9A05B]" />
+                </button>
+              )}
 
-              {/* Opción: Probar Notificación Web Push en Vivo */}
               <button
                 type="button"
                 onClick={() => {
-                  onSimulatePushNow();
+                  onLogoutStaff();
                   setMobileDrawerOpen(false);
                 }}
-                className="w-full min-h-[54px] p-4 rounded-2xl bg-[#22C55E]/15 border border-[#22C55E]/40 text-left flex items-center justify-between cursor-pointer"
+                className="w-full min-h-[52px] p-4 rounded-2xl bg-[#ef4444]/10 border border-[#ef4444]/40 text-left flex items-center justify-between cursor-pointer text-[#fca5a5]"
               >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#22C55E] text-[#0B0B0D] flex items-center justify-center">
-                    <Sparkles className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="text-sm font-bold text-[#22C55E]">
-                      Simular Push Silla Libre Ahora
-                    </div>
-                    <div className="text-xs text-[#A1A1AA]">
-                      {watchedChairsCount} sillas vigiladas · {pushHistoryCount} alertas enviadas
-                    </div>
-                  </div>
+                <div className="flex items-center gap-3">
+                  <LogOut className="w-5 h-5 text-[#ef4444]" />
+                  <span className="text-sm font-bold">Cerrar Sesión de Equipo</span>
                 </div>
-                <ChevronRight className="w-5 h-5 text-[#22C55E]" />
               </button>
             </div>
           </div>

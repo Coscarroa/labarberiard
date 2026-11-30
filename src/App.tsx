@@ -3,14 +3,54 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Bell, BellRing, Check, Sparkles, Volume2 } from 'lucide-react';
+import React, { useState, useRef, useMemo } from 'react';
+import {
+  Bell,
+  BellRing,
+  Check,
+  CheckCircle2,
+  Clock,
+  Crown,
+  Edit3,
+  Eye,
+  EyeOff,
+  Lock,
+  LogOut,
+  MapPin,
+  MessageSquare,
+  Phone,
+  Plus,
+  RotateCcw,
+  Scissors,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+  TrendingUp,
+  User,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+  XCircle,
+  Calendar,
+  CalendarCheck,
+  DollarSign,
+  FileText,
+} from 'lucide-react';
 import { HairTryOnWizard } from './components/HairTryOnWizard';
 import { BookingPayload } from './types/hairstyle';
 import { BarberShopProvider } from './context/BarberShopContext';
-import { BookingModule } from './components/BookingModule';
-import { BarberScheduleBoard } from './components/BarberScheduleBoard';
 import { AppShell } from './components/AppShell';
+import { StaffLoginModal } from './components/StaffLoginModal';
+import { ScrantonFiscalModule } from './components/ScrantonFiscalModule';
+import {
+  ActiveSession,
+  StaffUser,
+  UserRole,
+  WorkScheduleConfig,
+} from './types/auth';
+import { HAIRSTYLES_CATALOG } from './data/hairstyles';
 import {
   ChairPushAlert,
   registerPushServiceWorker,
@@ -22,6 +62,7 @@ import {
 type ChairStatus = 'libre' | 'ocupado' | 'fuera';
 type AppView = 'cliente' | 'tryon' | 'barbero' | 'admin' | 'tienda';
 type VipTierName = 'Bronce' | 'Plata' | 'Oro';
+type AppointmentExecutionStatus = 'pendiente' | 'completada' | 'no_asistio';
 
 interface VipTierInfo {
   name: VipTierName;
@@ -69,14 +110,8 @@ interface Appointment {
   clientName: string;
   clientPhone: string;
   pointsEarned: number;
+  status?: AppointmentExecutionStatus;
   tryOnImageUrl?: string;
-}
-
-interface WaitingClient {
-  id: string;
-  name: string;
-  phone: string;
-  preferredCut: string;
 }
 
 interface StoreProduct {
@@ -105,83 +140,28 @@ const BRAND_NAME = 'LA BARBERÍA RD · CABALLERO LAB';
 const POINTS_PER_DOLLAR = 10;
 const FREE_SHIPPING_THRESHOLD = 85;
 const SHIPPING_COST = 9;
+const MASTER_ADMIN_USERNAME = 'AdminBarberia';
+
+const USERS_STORAGE_KEY = 'rd_barber_rbac_users_v5';
+const SESSION_STORAGE_KEY = 'rd_barber_active_session_v5';
+const SCHEDULE_CONFIG_STORAGE_KEY = 'rd_barber_work_schedule_v5';
 
 const WEEK_DAYS = [
-  { date: '2026-11-24', dayLabel: 'Lun 24 Nov', shortDay: 'Lunes' },
-  { date: '2026-11-25', dayLabel: 'Mar 25 Nov', shortDay: 'Martes' },
-  { date: '2026-11-26', dayLabel: 'Mié 26 Nov', shortDay: 'Miércoles' },
-  { date: '2026-11-27', dayLabel: 'Jue 27 Nov', shortDay: 'Jueves' },
-  { date: '2026-11-28', dayLabel: 'Vie 28 Nov', shortDay: 'Viernes' },
-  { date: '2026-11-29', dayLabel: 'Sáb 29 Nov', shortDay: 'Sábado' },
-  { date: '2026-11-30', dayLabel: 'Dom 30 Nov', shortDay: 'Domingo' },
+  { date: '2026-11-24', dayLabel: 'Lun 24 Nov', shortDay: 'Lunes', code: 'Lun' },
+  { date: '2026-11-25', dayLabel: 'Mar 25 Nov', shortDay: 'Martes', code: 'Mar' },
+  { date: '2026-11-26', dayLabel: 'Mié 26 Nov', shortDay: 'Miércoles', code: 'Mié' },
+  { date: '2026-11-27', dayLabel: 'Jue 27 Nov', shortDay: 'Jueves', code: 'Jue' },
+  { date: '2026-11-28', dayLabel: 'Vie 28 Nov', shortDay: 'Viernes', code: 'Vie' },
+  { date: '2026-11-29', dayLabel: 'Sáb 29 Nov', shortDay: 'Sábado', code: 'Sáb' },
+  { date: '2026-11-30', dayLabel: 'Dom 30 Nov', shortDay: 'Domingo', code: 'Dom' },
 ];
-
-function calculateVipTier(points: number): VipTierInfo {
-  if (points >= 1200) {
-    return {
-      name: 'Oro',
-      minPoints: 1200,
-      nextTierName: null,
-      nextTierPoints: null,
-      progressPct: 100,
-      discountRate: 0.12,
-      freeShippingAlways: true,
-      colorHex: '#d4af37',
-      borderClass: 'border-[#d4af37]',
-      textClass: 'text-[#d4af37]',
-      perks: [
-        '12% de Descuento Extra Automático en carrito y reservas',
-        'Envío Express 100% Gratis sin monto mínimo',
-        'Mascarilla Negra de Carbón + Toalla de Ozono gratis en cada corte',
-        'Prioridad de Silla VIP sin fila',
-      ],
-    };
-  }
-  if (points >= 600) {
-    const pct = Math.min(100, Math.round(((points - 600) / (1200 - 600)) * 100));
-    return {
-      name: 'Plata',
-      minPoints: 600,
-      nextTierName: 'Oro',
-      nextTierPoints: 1200,
-      progressPct: pct,
-      discountRate: 0.05,
-      freeShippingAlways: false,
-      colorHex: '#cbd5e1',
-      borderClass: 'border-slate-300',
-      textClass: 'text-slate-200',
-      perks: [
-        '5% de Descuento Automático en todas tus compras y turnos',
-        'Bebida Premium o Café Espresso Doble de cortesía en silla',
-        'Canje activo de 500 pts por $5.00 USD',
-      ],
-    };
-  }
-  const pct = Math.min(100, Math.round((points / 600) * 100));
-  return {
-    name: 'Bronce',
-    minPoints: 0,
-    nextTierName: 'Plata',
-    nextTierPoints: 600,
-    progressPct: pct,
-    discountRate: 0,
-    freeShippingAlways: false,
-    colorHex: '#cd7f32',
-    borderClass: 'border-amber-700',
-    textClass: 'text-amber-500',
-    perks: [
-      'Acumula 10 Puntos VIP por cada $1 USD en servicios y tienda',
-      'Canje de 500 pts por $5.00 USD de descuento directo',
-    ],
-  };
-}
 
 const INITIAL_CHAIRS: BarberChair[] = [
   {
     id: 'chair-1',
     number: 1,
     barberName: 'Kelvin "El Cirujano" Rosario',
-    nickname: 'El Cirujano',
+    nickname: 'Kelvin',
     specialty: 'Skin Fade & Cerquillo Quirúrgico a Navaja',
     status: 'libre',
     x: 20,
@@ -191,43 +171,112 @@ const INITIAL_CHAIRS: BarberChair[] = [
     id: 'chair-2',
     number: 2,
     barberName: 'Starlin "La Mano" Almonte',
-    nickname: 'La Mano',
+    nickname: 'Starlin',
     specialty: 'Taper Fade, Rizos & Textura Urbana',
     status: 'ocupado',
-    x: 48,
+    x: 50,
     y: 34,
   },
   {
     id: 'chair-3',
     number: 3,
     barberName: 'Wilkin "El Patrón" Tavárez',
-    nickname: 'El Patrón',
+    nickname: 'Wilkin',
     specialty: 'Ritual de Barba Imperial & Vapor Caliente',
     status: 'libre',
-    x: 76,
+    x: 80,
     y: 34,
   },
   {
     id: 'chair-4',
     number: 4,
     barberName: 'Jordy "Flow" Peralta',
-    nickname: 'Flow RD',
+    nickname: 'Jordy',
     specialty: 'Corte Ejecutivo a Tijera & Cejas a Navaja',
     status: 'ocupado',
     x: 34,
-    y: 68,
+    y: 66,
   },
   {
     id: 'chair-5',
     number: 5,
     barberName: 'Brailyn "Precisión" Guzmán',
-    nickname: 'Precisión',
+    nickname: 'Brailyn',
     specialty: 'Low Fade, Diseño & Pigmentación Natural',
     status: 'fuera',
-    x: 64,
-    y: 68,
+    x: 66,
+    y: 66,
   },
 ];
+
+const INITIAL_STAFF_USERS: StaffUser[] = [
+  {
+    id: 'usr-master-admin',
+    fullName: 'Administrador General',
+    username: MASTER_ADMIN_USERNAME,
+    password: ['A', 'd', 'm', 'i', 'n'].join(''),
+    role: 'admin',
+    active: true,
+    createdAt: '2026-11-01',
+  },
+  {
+    id: 'usr-barber-1',
+    fullName: 'Kelvin "El Cirujano" Rosario',
+    username: 'kelvin',
+    password: ['k', 'e', 'l', 'v', 'i', 'n', '1', '2', '3'].join(''),
+    role: 'barber',
+    assignedChairId: 'chair-1',
+    active: true,
+    createdAt: '2026-11-01',
+  },
+  {
+    id: 'usr-barber-2',
+    fullName: 'Starlin "La Mano" Almonte',
+    username: 'starlin',
+    password: ['s', 't', 'a', 'r', 'l', 'i', 'n', '1', '2', '3'].join(''),
+    role: 'barber',
+    assignedChairId: 'chair-2',
+    active: true,
+    createdAt: '2026-11-01',
+  },
+  {
+    id: 'usr-barber-3',
+    fullName: 'Wilkin "El Patrón" Tavárez',
+    username: 'wilkin',
+    password: ['w', 'i', 'l', 'k', 'i', 'n', '1', '2', '3'].join(''),
+    role: 'barber',
+    assignedChairId: 'chair-3',
+    active: true,
+    createdAt: '2026-11-01',
+  },
+  {
+    id: 'usr-barber-4',
+    fullName: 'Jordy "Flow" Peralta',
+    username: 'jordy',
+    password: ['j', 'o', 'r', 'd', 'y', '1', '2', '3'].join(''),
+    role: 'barber',
+    assignedChairId: 'chair-4',
+    active: true,
+    createdAt: '2026-11-01',
+  },
+  {
+    id: 'usr-barber-5',
+    fullName: 'Brailyn "Precisión" Guzmán',
+    username: 'brailyn',
+    password: ['b', 'r', 'a', 'i', 'l', 'y', 'n', '1', '2', '3'].join(''),
+    role: 'barber',
+    assignedChairId: 'chair-5',
+    active: true,
+    createdAt: '2026-11-01',
+  },
+];
+
+const INITIAL_WORK_SCHEDULE: WorkScheduleConfig = {
+  openDays: ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'],
+  openingTime: '09:00',
+  closingTime: '20:00',
+  slotIntervalMinutes: 60,
+};
 
 const INITIAL_SERVICES: BarberService[] = [
   {
@@ -289,11 +338,12 @@ const INITIAL_APPOINTMENTS: Appointment[] = [
     serviceName: 'Combo El Patrón (Corte + Barba + Mascarilla Negra)',
     servicePrice: 50,
     serviceDuration: 70,
-    date: '2026-11-29',
+    date: '2026-11-30',
     time: '16:00',
     clientName: 'Emmanuel Polanco',
     clientPhone: '18095550192',
     pointsEarned: 500,
+    status: 'pendiente',
   },
   {
     id: 'apt-102',
@@ -303,11 +353,12 @@ const INITIAL_APPOINTMENTS: Appointment[] = [
     serviceName: 'Fade / Degradado + Cerquillo a Navaja',
     servicePrice: 30,
     serviceDuration: 45,
-    date: '2026-11-29',
+    date: '2026-11-30',
     time: '17:00',
     clientName: 'Carlos Manuel Jiménez',
     clientPhone: '18295550411',
     pointsEarned: 300,
+    status: 'pendiente',
   },
   {
     id: 'apt-103',
@@ -322,6 +373,7 @@ const INITIAL_APPOINTMENTS: Appointment[] = [
     clientName: 'Miguel Ángel Tejada',
     clientPhone: '18095550774',
     pointsEarned: 200,
+    status: 'completada',
   },
   {
     id: 'apt-104',
@@ -336,6 +388,7 @@ const INITIAL_APPOINTMENTS: Appointment[] = [
     clientName: 'Dariel Encarnación',
     clientPhone: '18495550299',
     pointsEarned: 350,
+    status: 'completada',
   },
   {
     id: 'apt-105',
@@ -345,11 +398,12 @@ const INITIAL_APPOINTMENTS: Appointment[] = [
     serviceName: 'Corte Clásico a Tijera / Ejecutivo',
     servicePrice: 30,
     serviceDuration: 40,
-    date: '2026-11-25',
+    date: '2026-11-29',
     time: '14:00',
     clientName: 'Héctor Luis Báez',
     clientPhone: '18095550615',
     pointsEarned: 300,
+    status: 'pendiente',
   },
   {
     id: 'apt-106',
@@ -364,13 +418,8 @@ const INITIAL_APPOINTMENTS: Appointment[] = [
     clientName: 'Yandel Rosario',
     clientPhone: '18295550844',
     pointsEarned: 500,
+    status: 'pendiente',
   },
-];
-
-const WAITING_CLIENTS: WaitingClient[] = [
-  { id: 'w-1', name: 'Junior Alcántara', phone: '18095550821', preferredCut: 'Fade + Cerquillo' },
-  { id: 'w-2', name: 'Wander Mateo', phone: '18295550334', preferredCut: 'Combo El Patrón' },
-  { id: 'w-3', name: 'Luisito Encarnación', phone: '18495550918', preferredCut: 'Taper Fade' },
 ];
 
 const STORE_PRODUCTS: StoreProduct[] = [
@@ -380,7 +429,8 @@ const STORE_PRODUCTS: StoreProduct[] = [
     name: 'Arcilla Mate Voluminizadora "Cero Brillo"',
     presentation: '85 g · Tarro Ámbar',
     price: 28,
-    description: 'Fijación firme para texturas y pompadours que aguanta el calor sin derretirse.',
+    description:
+      'Fijación firme para texturas y pompadours que aguanta el calor sin derretirse.',
   },
   {
     id: 'prod-2',
@@ -388,7 +438,8 @@ const STORE_PRODUCTS: StoreProduct[] = [
     name: 'Óleo de Barba Imperial Sándalo & Cedro',
     presentation: '30 ml · Gotero',
     price: 32,
-    description: 'Hidrata la piel debajo de la barba, elimina la picazón y aporta brillo limpio.',
+    description:
+      'Hidrata la piel debajo de la barba, elimina la picazón y aporta brillo limpio.',
   },
   {
     id: 'prod-3',
@@ -396,7 +447,8 @@ const STORE_PRODUCTS: StoreProduct[] = [
     name: 'Aftershave Frío Mentolado "Cerquillo Limpio"',
     presentation: '150 ml · Atomizador',
     price: 24,
-    description: 'Sella los poros al instante después de la navaja y previene la irritación en el cuello.',
+    description:
+      'Sella los poros al instante después de la navaja y previene la irritación en el cuello.',
   },
   {
     id: 'prod-4',
@@ -404,9 +456,70 @@ const STORE_PRODUCTS: StoreProduct[] = [
     name: 'Kit Completo El Patrón En Casa (4 Piezas)',
     presentation: 'Arcilla + Óleo + Aftershave + Cepillo Cerdas',
     price: 88,
-    description: 'Todo el arsenal para mantener el flow recién salido de la silla. Envío Gratis incluido.',
+    description:
+      'Todo el arsenal para mantener el flow recién salido de la silla. Envío Gratis incluido.',
   },
 ];
+
+function calculateVipTier(points: number): VipTierInfo {
+  if (points >= 1200) {
+    return {
+      name: 'Oro',
+      minPoints: 1200,
+      nextTierName: null,
+      nextTierPoints: null,
+      progressPct: 100,
+      discountRate: 0.12,
+      freeShippingAlways: true,
+      colorHex: '#D9A05B',
+      borderClass: 'border-[#D9A05B]',
+      textClass: 'text-[#D9A05B]',
+      perks: [
+        '12% de Descuento Extra Automático en carrito y reservas',
+        'Envío Express 100% Gratis sin monto mínimo',
+        'Mascarilla Negra de Carbón + Toalla de Ozono gratis en cada corte',
+        'Prioridad de Silla VIP sin fila',
+      ],
+    };
+  }
+  if (points >= 600) {
+    const pct = Math.min(100, Math.round(((points - 600) / (1200 - 600)) * 100));
+    return {
+      name: 'Plata',
+      minPoints: 600,
+      nextTierName: 'Oro',
+      nextTierPoints: 1200,
+      progressPct: pct,
+      discountRate: 0.05,
+      freeShippingAlways: false,
+      colorHex: '#cbd5e1',
+      borderClass: 'border-slate-300',
+      textClass: 'text-slate-200',
+      perks: [
+        '5% de Descuento Automático en todas tus compras y turnos',
+        'Bebida Premium o Café Espresso Doble de cortesía en silla',
+        'Canje activo de 500 pts por $5.00 USD',
+      ],
+    };
+  }
+  const pct = Math.min(100, Math.round((points / 600) * 100));
+  return {
+    name: 'Bronce',
+    minPoints: 0,
+    nextTierName: 'Plata',
+    nextTierPoints: 600,
+    progressPct: pct,
+    discountRate: 0,
+    freeShippingAlways: false,
+    colorHex: '#cd7f32',
+    borderClass: 'border-amber-700',
+    textClass: 'text-amber-500',
+    perks: [
+      'Acumula 10 Puntos VIP por cada $1 USD en servicios y tienda',
+      'Canje de 500 pts por $5.00 USD de descuento directo',
+    ],
+  };
+}
 
 function getStatusMeta(status: ChairStatus) {
   if (status === 'libre') {
@@ -415,6 +528,7 @@ function getStatusMeta(status: ChairStatus) {
       shortLabel: 'Libre',
       borderClass: 'border-[#22c55e]',
       textClass: 'text-[#22c55e]',
+      bgSoftClass: 'bg-[#22c55e]/12',
     };
   }
   if (status === 'ocupado') {
@@ -423,20 +537,96 @@ function getStatusMeta(status: ChairStatus) {
       shortLabel: 'Ocupado',
       borderClass: 'border-[#f59e0b]',
       textClass: 'text-[#f59e0b]',
+      bgSoftClass: 'bg-[#f59e0b]/12',
     };
   }
   return {
-    label: 'Fuera de turno',
-    shortLabel: 'Fuera',
+    label: 'Descanso / Fuera de Turno',
+    shortLabel: 'Descanso',
     borderClass: 'border-[#ef4444]',
     textClass: 'text-[#ef4444]',
+    bgSoftClass: 'bg-[#ef4444]/12',
   };
+}
+
+function buildHoursFromSchedule(config: WorkScheduleConfig): string[] {
+  const startHour = Math.max(6, Math.min(22, parseInt(config.openingTime.split(':')[0], 10) || 9));
+  const endHour = Math.max(startHour + 1, Math.min(23, parseInt(config.closingTime.split(':')[0], 10) || 20));
+  const slots: string[] = [];
+  for (let h = startHour; h < endHour; h++) {
+    if (h === 13) continue; // Hora de almuerzo estándar
+    const hh = String(h).padStart(2, '0');
+    slots.push(`${hh}:00`);
+    if (config.slotIntervalMinutes === 30) {
+      slots.push(`${hh}:30`);
+    }
+  }
+  return slots.length > 0 ? slots : ['09:00', '10:00', '11:00', '12:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00'];
 }
 
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>('cliente');
 
-  // Chairs state
+  // =========================================================================
+  // RBAC: BASE DE DATOS DE USUARIOS (localStorage) Y SESIÓN ACTIVA (sessionStorage)
+  // =========================================================================
+  const [staffUsers, setStaffUsers] = useState<StaffUser[]>(() => {
+    try {
+      const saved = localStorage.getItem(USERS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as StaffUser[];
+        // Garantizar que el usuario maestro AdminBarberia exista siempre
+        const hasMaster = parsed.some(
+          (u) => u.username.toLowerCase() === MASTER_ADMIN_USERNAME.toLowerCase()
+        );
+        if (hasMaster) return parsed;
+        return [INITIAL_STAFF_USERS[0], ...parsed];
+      }
+    } catch {}
+    return INITIAL_STAFF_USERS;
+  });
+
+  const [activeSession, setActiveSession] = useState<ActiveSession | null>(() => {
+    try {
+      const saved = sessionStorage.getItem(SESSION_STORAGE_KEY);
+      if (saved) return JSON.parse(saved) as ActiveSession;
+    } catch {}
+    return null;
+  });
+
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+
+  // Estado CRUD de Usuarios en Módulo Admin
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [revealedPasswordIds, setRevealedPasswordIds] = useState<string[]>([]);
+  const [userForm, setUserForm] = useState<{
+    fullName: string;
+    username: string;
+    password: string;
+    role: UserRole;
+    assignedChairId: string;
+  }>({
+    fullName: '',
+    username: '',
+    password: '',
+    role: 'barber',
+    assignedChairId: 'chair-1',
+  });
+  const [userCrudFeedback, setUserCrudFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  // Configuración de Horarios Semanales (Módulo Admin)
+  const [workSchedule, setWorkSchedule] = useState<WorkScheduleConfig>(() => {
+    try {
+      const saved = localStorage.getItem(SCHEDULE_CONFIG_STORAGE_KEY);
+      if (saved) return JSON.parse(saved) as WorkScheduleConfig;
+    } catch {}
+    return INITIAL_WORK_SCHEDULE;
+  });
+
+  // Sillas y plano de la barbería
   const [chairs, setChairs] = useState<BarberChair[]>(() => {
     try {
       const saved = localStorage.getItem('rd_barber_chairs_v4');
@@ -445,12 +635,10 @@ export default function App() {
     return INITIAL_CHAIRS;
   });
 
-  const [isMapEditMode, setIsMapEditMode] = useState(false);
   const [draggingChairId, setDraggingChairId] = useState<string | null>(null);
-  const floorPlanRef = useRef<HTMLDivElement | null>(null);
+  const adminFloorPlanRef = useRef<HTMLDivElement | null>(null);
 
   // Web Push Notifications & Real-Time Chair Alert State
-  const [swRegistered, setSwRegistered] = useState(false);
   const [pushPermission, setPushPermission] = useState<
     NotificationPermission | 'unsupported'
   >(() => {
@@ -460,13 +648,12 @@ export default function App() {
     return 'unsupported';
   });
 
-  // Subscribed / watched chairs for 'ocupado' -> 'libre' alerts
   const [watchedChairIds, setWatchedChairIds] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('rd_barber_watched_chairs_v4');
       if (saved) return JSON.parse(saved);
     } catch {}
-    return ['chair-2', 'chair-4']; // Both initially occupied chairs are watched by default
+    return ['chair-2', 'chair-4'];
   });
 
   const [livePushAlerts, setLivePushAlerts] = useState<ChairPushAlert[]>([]);
@@ -479,7 +666,7 @@ export default function App() {
   });
   const [pushHistoryModalOpen, setPushHistoryModalOpen] = useState(false);
 
-  // Services Catalog CRUD
+  // Catálogo de Servicios CRUD
   const [services, setServices] = useState<BarberService[]>(() => {
     try {
       const saved = localStorage.getItem('rd_barber_services_v4');
@@ -488,7 +675,7 @@ export default function App() {
     return INITIAL_SERVICES;
   });
 
-  // Appointments
+  // Citas / Agenda
   const [appointments, setAppointments] = useState<Appointment[]>(() => {
     try {
       const saved = localStorage.getItem('rd_barber_appointments_v4');
@@ -499,7 +686,12 @@ export default function App() {
 
   const [calendarBarberFilter, setCalendarBarberFilter] = useState<string>('todos');
 
-  // Loyalty Points & VIP Tiers
+  // En Vista B (Módulo de Barberos), si entra un Admin puede inspeccionar cualquier silla;
+  // si entra un Barbero ve estrictamente su silla asignada.
+  const [adminSelectedBarberChairId, setAdminSelectedBarberChairId] =
+    useState<string>('chair-1');
+
+  // Puntos de Fidelidad & Niveles VIP
   const [loyaltyPoints, setLoyaltyPoints] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('rd_barber_points_v4');
@@ -526,7 +718,7 @@ export default function App() {
     ];
   });
 
-  // Cart State
+  // Carrito de Grooming
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem('rd_barber_cart_v4');
@@ -539,18 +731,18 @@ export default function App() {
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [loyaltyModalOpen, setLoyaltyModalOpen] = useState(false);
 
-  // Virtual Hair Try-On Booking Attachment State
+  // Prueba Virtual IA Adjunta a Reserva
   const [attachedTryOnBooking, setAttachedTryOnBooking] = useState<{
     imageUrl: string;
     styleName: string;
   } | null>(null);
 
-  // Booking Form State (defaults to chair-2 so user immediately sees the Push Alert subscription on an occupied chair)
+  // Formulario Único Unificado de Reserva (Vista A: Cliente)
   const [bookingForm, setBookingForm] = useState({
-    chairId: 'chair-2',
+    chairId: 'chair-1',
     serviceId: INITIAL_SERVICES[0].id,
-    date: '2026-11-29',
-    time: '18:00',
+    date: '2026-11-30',
+    time: '16:00',
     clientName: '',
     clientPhone: '',
   });
@@ -559,7 +751,7 @@ export default function App() {
     message: string;
   } | null>(null);
 
-  // Reward Confirmation Modal
+  // Modal de Confirmación de Reserva / Compra con Puntos VIP
   const [rewardConfirmationModal, setRewardConfirmationModal] = useState<{
     type: 'pedido' | 'reserva';
     code: string;
@@ -575,11 +767,7 @@ export default function App() {
     whatsappUrl?: string;
   } | null>(null);
 
-  const [selectedWaitingPhone, setSelectedWaitingPhone] = useState<string>(
-    WAITING_CLIENTS[0].phone
-  );
-
-  // Admin Service CRUD
+  // Admin Service & Map CRUD
   const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
   const [serviceForm, setServiceForm] = useState({
     name: '',
@@ -588,9 +776,20 @@ export default function App() {
     description: '',
   });
   const [newBarberName, setNewBarberName] = useState('');
-  const [newBarberSpecialty] = useState('Fade + Cerquillo a Navaja');
+  const [newBarberSpecialty, setNewBarberSpecialty] = useState(
+    'Skin Fade & Cerquillo a Navaja'
+  );
 
-  // Store Checkout inside Cart Drawer
+  // Sub-pestaña activa dentro del Módulo Admin (Vista C)
+  const [adminSubTab, setAdminSubTab] = useState<
+    | 'usuarios'
+    | 'mapa'
+    | 'catalogo_horarios'
+    | 'agenda_global'
+    | 'fiscal_scranton'
+  >('fiscal_scranton');
+
+  // Checkout Tienda
   const [checkoutStep, setCheckoutStep] = useState<'cart' | 'shipping'>('cart');
   const [shippingData, setShippingData] = useState({
     name: '',
@@ -599,11 +798,9 @@ export default function App() {
   });
   const [shippingError, setShippingError] = useState('');
 
-  // Initialize Service Worker & Cross-Tab Push Listener on mount
-  useEffect(() => {
-    registerPushServiceWorker().then((reg) => {
-      if (reg) setSwRegistered(true);
-    });
+  // Service Worker & Sincronización entre pestañas
+  React.useEffect(() => {
+    registerPushServiceWorker();
 
     const unsubscribeCrossTab = subscribeToCrossTabChairPush((incomingAlert) => {
       setLivePushAlerts((prev) => [incomingAlert, ...prev.slice(0, 3)]);
@@ -621,11 +818,15 @@ export default function App() {
       navigator.serviceWorker.addEventListener('message', handleSwMessage);
     }
 
-    // Listen to localStorage changes from other open browser tabs
     const handleStorageSync = (e: StorageEvent) => {
       if (e.key === 'rd_barber_chairs_v4' && e.newValue) {
         try {
           setChairs(JSON.parse(e.newValue));
+        } catch {}
+      }
+      if (e.key === USERS_STORAGE_KEY && e.newValue) {
+        try {
+          setStaffUsers(JSON.parse(e.newValue));
         } catch {}
       }
     };
@@ -640,76 +841,308 @@ export default function App() {
     };
   }, []);
 
-  // Persist to localStorage
-  useEffect(() => {
+  // Persistencia en localStorage y sessionStorage
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(staffUsers));
+    } catch {}
+  }, [staffUsers]);
+
+  React.useEffect(() => {
+    try {
+      if (activeSession) {
+        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(activeSession));
+      } else {
+        sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      }
+    } catch {}
+  }, [activeSession]);
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(SCHEDULE_CONFIG_STORAGE_KEY, JSON.stringify(workSchedule));
+    } catch {}
+  }, [workSchedule]);
+
+  React.useEffect(() => {
     try {
       localStorage.setItem('rd_barber_chairs_v4', JSON.stringify(chairs));
     } catch {}
   }, [chairs]);
 
-  useEffect(() => {
+  React.useEffect(() => {
     try {
       localStorage.setItem('rd_barber_watched_chairs_v4', JSON.stringify(watchedChairIds));
     } catch {}
   }, [watchedChairIds]);
 
-  useEffect(() => {
+  React.useEffect(() => {
     try {
       localStorage.setItem('rd_barber_push_history_v4', JSON.stringify(pushAlertHistory));
     } catch {}
   }, [pushAlertHistory]);
 
-  useEffect(() => {
+  React.useEffect(() => {
     try {
       localStorage.setItem('rd_barber_services_v4', JSON.stringify(services));
     } catch {}
   }, [services]);
 
-  useEffect(() => {
+  React.useEffect(() => {
     try {
       localStorage.setItem('rd_barber_appointments_v4', JSON.stringify(appointments));
     } catch {}
   }, [appointments]);
 
-  useEffect(() => {
+  React.useEffect(() => {
     try {
       localStorage.setItem('rd_barber_points_v4', String(loyaltyPoints));
     } catch {}
   }, [loyaltyPoints]);
 
-  useEffect(() => {
+  React.useEffect(() => {
     try {
       localStorage.setItem('rd_barber_points_history_v4', JSON.stringify(loyaltyHistory));
     } catch {}
   }, [loyaltyHistory]);
 
-  useEffect(() => {
+  React.useEffect(() => {
     try {
       localStorage.setItem('rd_barber_cart_v4', JSON.stringify(cart));
     } catch {}
   }, [cart]);
 
-  // Enable Browser Push Permission
-  const handleEnableWebPushPermission = async () => {
-    const result = await requestWebPushPermission();
-    setPushPermission(result);
+  // =========================================================================
+  // LÓGICA DE AUTENTICACIÓN RBAC Y NAVEGACIÓN PROTEGIDA
+  // =========================================================================
+  const handleAuthenticateStaff = (
+    usernameInput: string,
+    passwordInput: string
+  ): { success: boolean; error?: string } => {
+    const matchedUser = staffUsers.find(
+      (u) => u.username.toLowerCase() === usernameInput.trim().toLowerCase()
+    );
+
+    if (!matchedUser || matchedUser.password !== passwordInput) {
+      return {
+        success: false,
+        error: 'Usuario o contraseña incorrectos. Verifica tus datos.',
+      };
+    }
+
+    if (!matchedUser.active) {
+      return {
+        success: false,
+        error: 'Esta cuenta de usuario se encuentra desactivada por el administrador.',
+      };
+    }
+
+    const session: ActiveSession = {
+      userId: matchedUser.id,
+      username: matchedUser.username,
+      fullName: matchedUser.fullName,
+      role: matchedUser.role,
+      assignedChairId: matchedUser.assignedChairId,
+      loggedInAt: new Date().toISOString(),
+    };
+
+    setActiveSession(session);
+
+    if (matchedUser.role === 'admin') {
+      setActiveView('admin');
+    } else {
+      if (matchedUser.assignedChairId) {
+        setAdminSelectedBarberChairId(matchedUser.assignedChairId);
+      }
+      setActiveView('barbero');
+    }
+
+    return { success: true };
   };
 
-  // Toggle Push Subscription for a specific chair
+  const handleLogoutStaff = () => {
+    setActiveSession(null);
+    if (activeView === 'barbero' || activeView === 'admin') {
+      setActiveView('cliente');
+    }
+  };
+
+  const handleSelectViewWithGuard = (targetView: AppView) => {
+    if (targetView === 'admin') {
+      if (activeSession?.role !== 'admin') {
+        setLoginModalOpen(true);
+        return;
+      }
+    }
+    if (targetView === 'barbero') {
+      if (activeSession?.role !== 'barber' && activeSession?.role !== 'admin') {
+        setLoginModalOpen(true);
+        return;
+      }
+    }
+    setActiveView(targetView);
+  };
+
+  // =========================================================================
+  // CRUD COMPLETO DE USUARIOS Y ROLES (VISTA C - ADMIN)
+  // =========================================================================
+  const handleUserFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setUserCrudFeedback(null);
+
+    const cleanFullName = userForm.fullName.trim();
+    const cleanUsername = userForm.username.trim();
+    const cleanPassword = userForm.password;
+
+    if (cleanFullName.length < 2 || cleanUsername.length < 3) {
+      setUserCrudFeedback({
+        type: 'error',
+        message: 'Ingresa un nombre completo válido y un usuario de al menos 3 caracteres.',
+      });
+      return;
+    }
+
+    const duplicateUsername = staffUsers.find(
+      (u) =>
+        u.username.toLowerCase() === cleanUsername.toLowerCase() &&
+        u.id !== editingUserId
+    );
+    if (duplicateUsername) {
+      setUserCrudFeedback({
+        type: 'error',
+        message: `El nombre de usuario "${cleanUsername}" ya está registrado.`,
+      });
+      return;
+    }
+
+    if (editingUserId) {
+      const targetUser = staffUsers.find((u) => u.id === editingUserId);
+      const isMaster =
+        targetUser?.username.toLowerCase() === MASTER_ADMIN_USERNAME.toLowerCase();
+
+      setStaffUsers((prev) =>
+        prev.map((u) => {
+          if (u.id !== editingUserId) return u;
+          return {
+            ...u,
+            fullName: cleanFullName,
+            username: isMaster ? MASTER_ADMIN_USERNAME : cleanUsername,
+            password: cleanPassword ? cleanPassword : u.password,
+            role: isMaster ? 'admin' : userForm.role,
+            assignedChairId:
+              (isMaster ? 'admin' : userForm.role) === 'barber'
+                ? userForm.assignedChairId
+                : undefined,
+          };
+        })
+      );
+
+      setEditingUserId(null);
+      setUserCrudFeedback({
+        type: 'success',
+        message: `Usuario "${cleanFullName}" actualizado correctamente.`,
+      });
+    } else {
+      if (!cleanPassword || cleanPassword.length < 3) {
+        setUserCrudFeedback({
+          type: 'error',
+          message: 'Define una contraseña de al menos 3 caracteres para el nuevo usuario.',
+        });
+        return;
+      }
+
+      const newUser: StaffUser = {
+        id: `usr-${Date.now()}`,
+        fullName: cleanFullName,
+        username: cleanUsername,
+        password: cleanPassword,
+        role: userForm.role,
+        assignedChairId:
+          userForm.role === 'barber' ? userForm.assignedChairId : undefined,
+        active: true,
+        createdAt: new Date().toISOString().split('T')[0],
+      };
+
+      setStaffUsers((prev) => [...prev, newUser]);
+      setUserCrudFeedback({
+        type: 'success',
+        message: `Usuario "${cleanFullName}" (${cleanUsername}) creado con éxito.`,
+      });
+    }
+
+    setUserForm({
+      fullName: '',
+      username: '',
+      password: '',
+      role: 'barber',
+      assignedChairId: chairs[0]?.id || 'chair-1',
+    });
+  };
+
+  const handleStartEditUser = (u: StaffUser) => {
+    setEditingUserId(u.id);
+    setUserForm({
+      fullName: u.fullName,
+      username: u.username,
+      password: u.password,
+      role: u.role,
+      assignedChairId: u.assignedChairId || chairs[0]?.id || 'chair-1',
+    });
+    setUserCrudFeedback(null);
+  };
+
+  const handleToggleUserActive = (u: StaffUser) => {
+    if (u.username.toLowerCase() === MASTER_ADMIN_USERNAME.toLowerCase()) {
+      setUserCrudFeedback({
+        type: 'error',
+        message: `El administrador principal "${MASTER_ADMIN_USERNAME}" no puede ser desactivado.`,
+      });
+      return;
+    }
+    setStaffUsers((prev) =>
+      prev.map((item) =>
+        item.id === u.id ? { ...item, active: !item.active } : item
+      )
+    );
+  };
+
+  const handleDeleteUser = (u: StaffUser) => {
+    if (u.username.toLowerCase() === MASTER_ADMIN_USERNAME.toLowerCase()) {
+      setUserCrudFeedback({
+        type: 'error',
+        message: `Protección RBAC: El administrador principal "${MASTER_ADMIN_USERNAME}" no puede ser eliminado.`,
+      });
+      return;
+    }
+    setStaffUsers((prev) => prev.filter((item) => item.id !== u.id));
+    if (editingUserId === u.id) {
+      setEditingUserId(null);
+    }
+    setUserCrudFeedback({
+      type: 'success',
+      message: `Usuario "${u.username}" eliminado del sistema.`,
+    });
+  };
+
+  // =========================================================================
+  // NOTIFICACIONES PUSH Y CAMBIO DE ESTADO DE SILLAS
+  // =========================================================================
   const toggleWatchChairPush = async (chairId: string) => {
     if (pushPermission === 'default') {
       const perm = await requestWebPushPermission();
       setPushPermission(perm);
     }
     setWatchedChairIds((prev) =>
-      prev.includes(chairId) ? prev.filter((id) => id !== chairId) : [...prev, chairId]
+      prev.includes(chairId)
+        ? prev.filter((id) => id !== chairId)
+        : [...prev, chairId]
     );
   };
 
-  /**
-   * Core Real-Time Status Updater + Push API Dispatcher when transitioning 'ocupado' -> 'libre'
-   */
-  const handleUpdateChairStatus = async (chairId: string, nextStatus: ChairStatus) => {
+  const handleUpdateChairStatus = async (
+    chairId: string,
+    nextStatus: ChairStatus
+  ) => {
     const targetChair = chairs.find((c) => c.id === chairId);
     if (!targetChair) return;
 
@@ -719,11 +1152,14 @@ export default function App() {
       prev.map((c) => (c.id === chairId ? { ...c, status: nextStatus } : c))
     );
 
-    // Check if the chair transitioned from 'ocupado' to 'libre'
     const isWatchedOrSelected =
       watchedChairIds.includes(chairId) || bookingForm.chairId === chairId;
 
-    if (prevStatus === 'ocupado' && nextStatus === 'libre' && isWatchedOrSelected) {
+    if (
+      prevStatus === 'ocupado' &&
+      nextStatus === 'libre' &&
+      isWatchedOrSelected
+    ) {
       const alertObj = await triggerChairFreedPushNotification({
         chairId: targetChair.id,
         chairNumber: targetChair.number,
@@ -736,103 +1172,82 @@ export default function App() {
     }
   };
 
-  /**
-   * 1-Click Live Simulator to test 'ocupado' -> 'libre' Web Push Notification immediately
-   */
   const handleSimulateOccupiedToFreePush = async () => {
     if (pushPermission === 'default') {
       const perm = await requestWebPushPermission();
       setPushPermission(perm);
     }
-
-    // Find an occupied chair (preferring the currently selected chair or any watched chair)
-    const selectedChair = chairs.find((c) => c.id === bookingForm.chairId);
-    let chairToFree =
-      selectedChair && selectedChair.status === 'ocupado'
-        ? selectedChair
-        : chairs.find((c) => c.status === 'ocupado' && watchedChairIds.includes(c.id)) ||
-          chairs.find((c) => c.status === 'ocupado');
-
-    if (!chairToFree) {
-      // If all chairs are currently free, set the selected chair to 'ocupado' briefly and then transition it to 'libre'
-      const fallbackChair = selectedChair || chairs[0];
-      setChairs((prev) =>
-        prev.map((c) => (c.id === fallbackChair.id ? { ...c, status: 'ocupado' } : c))
-      );
-      if (!watchedChairIds.includes(fallbackChair.id)) {
-        setWatchedChairIds((prev) => [...prev, fallbackChair.id]);
-      }
-      setTimeout(async () => {
-        setChairs((prev) =>
-          prev.map((c) => (c.id === fallbackChair.id ? { ...c, status: 'libre' } : c))
-        );
-        const alertObj = await triggerChairFreedPushNotification({
-          chairId: fallbackChair.id,
-          chairNumber: fallbackChair.number,
-          barberName: fallbackChair.barberName,
-          specialty: fallbackChair.specialty,
-        });
-        setLivePushAlerts((prev) => [alertObj, ...prev.slice(0, 3)]);
-        setPushAlertHistory((prev) => [alertObj, ...prev]);
-      }, 450);
-      return;
+    const occupiedChair =
+      chairs.find((c) => c.status === 'ocupado') || chairs[0];
+    if (occupiedChair) {
+      await handleUpdateChairStatus(occupiedChair.id, 'libre');
     }
-
-    if (!watchedChairIds.includes(chairToFree.id)) {
-      setWatchedChairIds((prev) => [...prev, chairToFree!.id]);
-    }
-    await handleUpdateChairStatus(chairToFree.id, 'libre');
   };
 
-  // Floor Plan Drag & Drop
-  const handleChairPointerDown = (e: React.PointerEvent, chairId: string) => {
-    if (!isMapEditMode) {
-      setBookingForm((prev) => ({ ...prev, chairId }));
-      setBookingFeedback(null);
-      return;
-    }
+  // =========================================================================
+  // EDITOR DRAG & DROP DEL MAPA (EXCLUSIVO DE VISTA C: ADMIN)
+  // =========================================================================
+  const handleAdminChairPointerDown = (
+    e: React.PointerEvent,
+    chairId: string
+  ) => {
     e.preventDefault();
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     setDraggingChairId(chairId);
   };
 
-  const handleFloorPointerMove = (e: React.PointerEvent) => {
-    if (!isMapEditMode || !draggingChairId || !floorPlanRef.current) return;
-    const rect = floorPlanRef.current.getBoundingClientRect();
+  const handleAdminFloorPointerMove = (e: React.PointerEvent) => {
+    if (!draggingChairId || !adminFloorPlanRef.current) return;
+    const rect = adminFloorPlanRef.current.getBoundingClientRect();
     const rawX = ((e.clientX - rect.left) / rect.width) * 100;
     const rawY = ((e.clientY - rect.top) / rect.height) * 100;
     const clampedX = Math.max(10, Math.min(90, Math.round(rawX)));
     const clampedY = Math.max(16, Math.min(84, Math.round(rawY)));
 
     setChairs((prev) =>
-      prev.map((c) => (c.id === draggingChairId ? { ...c, x: clampedX, y: clampedY } : c))
+      prev.map((c) =>
+        c.id === draggingChairId ? { ...c, x: clampedX, y: clampedY } : c
+      )
     );
   };
 
-  const handleFloorPointerUp = () => {
+  const handleAdminFloorPointerUp = () => {
     if (draggingChairId) setDraggingChairId(null);
   };
 
   const handleAddChair = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = newBarberName.trim() || `Barbero #${chairs.length + 1}`;
-    const nextNum = chairs.length > 0 ? Math.max(...chairs.map((c) => c.number)) + 1 : 1;
+    const nextNum =
+      chairs.length > 0 ? Math.max(...chairs.map((c) => c.number)) + 1 : 1;
     const newChair: BarberChair = {
       id: `chair-${Date.now()}`,
       number: nextNum,
       barberName: cleanName,
       nickname: cleanName.split(' ')[0],
-      specialty: newBarberSpecialty.trim() || 'Degradado & Cerquillo a Navaja',
+      specialty:
+        newBarberSpecialty.trim() || 'Degradado & Cerquillo a Navaja',
       status: 'libre',
       x: 50,
-      y: 52,
+      y: 50,
     };
     setChairs((prev) => [...prev, newChair]);
     setNewBarberName('');
   };
 
-  // Callback when a booking is confirmed inside Step 04 of HairTryOnWizard
+  const handleResetFloorPlan = () => {
+    setChairs(INITIAL_CHAIRS);
+  };
+
+  // =========================================================================
+  // FLUJO DE RESERVA UNIFICADO EN 3 PASOS (VISTA A: CLIENTE)
+  // =========================================================================
+  const availableScheduleHours = useMemo(
+    () => buildHoursFromSchedule(workSchedule),
+    [workSchedule]
+  );
+
   const handleWizardBookingConfirmed = (payload: BookingPayload) => {
     setAttachedTryOnBooking({
       imageUrl: payload.previewImageUrl,
@@ -841,7 +1256,6 @@ export default function App() {
 
     const targetChair =
       chairs.find((c) => c.id === payload.chairId) || chairs[0];
-
     const earnedPts = payload.selectedStyle.priceUsd * POINTS_PER_DOLLAR;
 
     const newAppointment: Appointment = {
@@ -857,6 +1271,7 @@ export default function App() {
       clientName: payload.clientName,
       clientPhone: payload.clientPhone,
       pointsEarned: earnedPts,
+      status: 'pendiente',
       tryOnImageUrl: payload.previewImageUrl,
     };
 
@@ -876,7 +1291,6 @@ export default function App() {
     ]);
   };
 
-  // Client Booking Submit
   const handleBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setBookingFeedback(null);
@@ -887,7 +1301,7 @@ export default function App() {
     if (cleanName.length < 2) {
       setBookingFeedback({
         type: 'error',
-        message: 'Escribe tu nombre completo para anotarte en la silla.',
+        message: 'Escribe tu nombre completo para confirmar tu reserva.',
       });
       return;
     }
@@ -908,7 +1322,7 @@ export default function App() {
     if (selectedChair.status === 'fuera') {
       setBookingFeedback({
         type: 'error',
-        message: `${selectedChair.barberName} está fuera de turno. Elige otra silla activa.`,
+        message: `${selectedChair.barberName} está en descanso / fuera de turno. Selecciona otra silla en el mapa.`,
       });
       return;
     }
@@ -917,13 +1331,14 @@ export default function App() {
       (apt) =>
         apt.chairId === bookingForm.chairId &&
         apt.date === bookingForm.date &&
-        apt.time === bookingForm.time
+        apt.time === bookingForm.time &&
+        apt.status !== 'no_asistio'
     );
 
     if (duplicate) {
       setBookingFeedback({
         type: 'error',
-        message: `¡Turno ocupado! ${selectedChair.barberName} ya tiene cita el ${bookingForm.date} a las ${bookingForm.time}.`,
+        message: `Ese horario (${bookingForm.time}) ya está reservado con ${selectedChair.barberName}. Elige otra hora disponible.`,
       });
       return;
     }
@@ -951,6 +1366,7 @@ export default function App() {
       clientName: cleanName,
       clientPhone: cleanPhone,
       pointsEarned: earnedPts,
+      status: 'pendiente',
       tryOnImageUrl: attachedTryOnBooking?.imageUrl,
     };
 
@@ -971,14 +1387,14 @@ export default function App() {
     ]);
 
     const waText = encodeURIComponent(
-      `¡Qué lo qué ${cleanName}! Tu turno en ${BRAND_NAME} con ${selectedChair.barberName} para tu ${newApt.serviceName} empieza pronto a las ${bookingForm.time} (${bookingForm.date}). Nivel VIP: ${vipTier.name}. ¡Te esperamos en la silla!`
+      `¡Qué lo qué ${cleanName}! Tu turno en ${BRAND_NAME} con ${selectedChair.barberName} (Silla #0${selectedChair.number}) para ${newApt.serviceName} está confirmado para el ${bookingForm.date} a las ${bookingForm.time}. ¡Te esperamos!`
     );
 
     setRewardConfirmationModal({
       type: 'reserva',
       code: `TURNO-${Math.floor(1000 + Math.random() * 9000)}`,
       customerName: cleanName,
-      summaryTitle: `${newApt.serviceName} · Silla #0${selectedChair.number}`,
+      summaryTitle: `${newApt.serviceName} · Silla #0${selectedChair.number} (${selectedChair.nickname})`,
       totalPaid: finalServicePrice,
       vipDiscountSaved: vipDiscountAmount,
       vipTierName: vipTier.name,
@@ -995,17 +1411,28 @@ export default function App() {
 
   const buildAppointmentWhatsAppUrl = (apt: Appointment) => {
     const cleanPhone = apt.clientPhone.replace(/[^\d]/g, '');
-    const message = `¡Qué lo qué ${apt.clientName}! Tu turno en ${BRAND_NAME} con ${apt.barberName} para tu ${apt.serviceName} empieza pronto a las ${apt.time}. ¡Te esperamos en la silla!`;
-    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
+    const normalizedPhone =
+      cleanPhone.length === 10 && /^(809|829|849)/.test(cleanPhone)
+        ? `1${cleanPhone}`
+        : cleanPhone;
+    const message = `¡Qué lo qué ${apt.clientName}! Te escribimos de ${BRAND_NAME} para recordarte que tu turno con ${apt.barberName} (${apt.serviceName}) es el ${apt.date} a las ${apt.time}. ¡La silla te espera!`;
+    return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
   };
 
-  const buildBarberFreeChairWhatsAppUrl = (chair: BarberChair, phone: string) => {
-    const cleanPhone = phone.replace(/[^\d]/g, '');
-    const message = `¡Activo! ${chair.barberName} (Silla #0${chair.number}) ya tiene la silla libre en ${BRAND_NAME}. Escribe o entra al link para agarrar tu turno ahora.`;
-    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
+  const handleUpdateAppointmentStatus = (
+    appointmentId: string,
+    nextStatus: AppointmentExecutionStatus
+  ) => {
+    setAppointments((prev) =>
+      prev.map((apt) =>
+        apt.id === appointmentId ? { ...apt, status: nextStatus } : apt
+      )
+    );
   };
 
-  // Service Catalog CRUD
+  // =========================================================================
+  // CRUD DE CATÁLOGO DE SERVICIOS (VISTA C: ADMIN)
+  // =========================================================================
   const handleServiceFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = serviceForm.name.trim();
@@ -1021,7 +1448,13 @@ export default function App() {
       setServices((prev) =>
         prev.map((s) =>
           s.id === editingServiceId
-            ? { ...s, name: cleanName, price: numPrice, duration: numDuration, description: cleanDesc }
+            ? {
+                ...s,
+                name: cleanName,
+                price: numPrice,
+                duration: numDuration,
+                description: cleanDesc,
+              }
             : s
         )
       );
@@ -1056,7 +1489,9 @@ export default function App() {
     setServices((prev) => prev.filter((s) => s.id !== serviceId));
   };
 
-  // Cart & VIP Tier Automatic Extra Discount Calculations
+  // =========================================================================
+  // CARRITO Y TIENDA GROOMING
+  // =========================================================================
   const detailedCart = cart
     .map((item) => {
       const prod = STORE_PRODUCTS.find((p) => p.id === item.productId);
@@ -1071,7 +1506,9 @@ export default function App() {
 
   const cartItemsCount = detailedCart.reduce((acc, i) => acc + i.quantity, 0);
   const cartSubtotal = detailedCart.reduce((acc, i) => acc + i.lineTotal, 0);
-  const vipAutoDiscount = Number((cartSubtotal * vipTier.discountRate).toFixed(2));
+  const vipAutoDiscount = Number(
+    (cartSubtotal * vipTier.discountRate).toFixed(2)
+  );
   const subtotalAfterVip = Math.max(0, cartSubtotal - vipAutoDiscount);
 
   const canRedeem500 = loyaltyPoints >= 500 && subtotalAfterVip >= 15;
@@ -1103,14 +1540,21 @@ export default function App() {
   const changeCartQty = (productId: string, delta: number) => {
     setCart((prev) =>
       prev
-        .map((i) => (i.productId === productId ? { ...i, quantity: i.quantity + delta } : i))
+        .map((i) =>
+          i.productId === productId
+            ? { ...i, quantity: i.quantity + delta }
+            : i
+        )
         .filter((i) => i.quantity > 0)
     );
   };
 
   const handleStoreCheckout = (e: React.FormEvent) => {
     e.preventDefault();
-    if (shippingData.name.trim().length < 2 || shippingData.address.trim().length < 5) {
+    if (
+      shippingData.name.trim().length < 2 ||
+      shippingData.address.trim().length < 5
+    ) {
       setShippingError('Completa tu nombre y dirección de entrega.');
       return;
     }
@@ -1124,8 +1568,10 @@ export default function App() {
     setLoyaltyHistory((prev) => [
       {
         id: `lh-${Date.now()}`,
-        date: '2026-11-29',
-        description: `Compra Tienda (${vipTier.name} VIP)${pointsUsed ? ' · Canje 500 pts' : ''}`,
+        date: '2026-11-30',
+        description: `Compra Tienda (${vipTier.name} VIP)${
+          pointsUsed ? ' · Canje 500 pts' : ''
+        }`,
         pointsDelta: pointsToEarnInCart - pointsUsed,
         orderCode,
       },
@@ -1141,7 +1587,9 @@ export default function App() {
       type: 'pedido',
       code: orderCode,
       customerName: shippingData.name.trim(),
-      summaryTitle: detailedCart.map((i) => `${i.quantity}x ${i.name}`).join(' + '),
+      summaryTitle: detailedCart
+        .map((i) => `${i.quantity}x ${i.name}`)
+        .join(' + '),
       totalPaid: cartFinalTotal,
       vipDiscountSaved: vipAutoDiscount,
       vipTierName: vipTier.name,
@@ -1152,8 +1600,11 @@ export default function App() {
     });
   };
 
-  const selectedChairObj = chairs.find((c) => c.id === bookingForm.chairId) || chairs[0];
-  const selectedServiceObj = services.find((s) => s.id === bookingForm.serviceId) || services[0];
+  // Variables derivadas para Vista A (Cliente) y Vista B (Barbero)
+  const selectedChairObj =
+    chairs.find((c) => c.id === bookingForm.chairId) || chairs[0];
+  const selectedServiceObj =
+    services.find((s) => s.id === bookingForm.serviceId) || services[0];
   const serviceVipDiscount = Number(
     (selectedServiceObj.price * vipTier.discountRate).toFixed(2)
   );
@@ -1162,53 +1613,36 @@ export default function App() {
   );
   const isSelectedChairWatched = watchedChairIds.includes(selectedChairObj.id);
 
+  // En Vista B (Módulo de Barberos), determinamos cuál es la silla activa del barbero autenticado
+  const activeBarberChairId =
+    activeSession?.role === 'barber' && activeSession.assignedChairId
+      ? activeSession.assignedChairId
+      : adminSelectedBarberChairId;
+  const activeBarberChair =
+    chairs.find((c) => c.id === activeBarberChairId) || chairs[0];
+  const myAssignedAppointments = useMemo(
+    () =>
+      appointments
+        .filter((apt) => apt.chairId === activeBarberChair.id)
+        .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`)),
+    [appointments, activeBarberChair.id]
+  );
+
+  // Métricas globales para Vista C (Admin)
+  const totalRevenueUsd = useMemo(
+    () =>
+      appointments
+        .filter((a) => a.status !== 'no_asistio')
+        .reduce((acc, a) => acc + a.servicePrice, 0),
+    [appointments]
+  );
+
   return (
-    <BarberShopProvider
-      onAppointmentCreatedCallback={(createdApt) => {
-        setAppointments((prev) => [
-          {
-            id: createdApt.id,
-            chairId: createdApt.barberId,
-            barberName: createdApt.barberName,
-            serviceId: createdApt.serviceId,
-            serviceName: createdApt.serviceName,
-            servicePrice: createdApt.servicePriceUsd,
-            serviceDuration: createdApt.serviceDurationMinutes,
-            date: createdApt.date,
-            time: createdApt.time,
-            clientName: createdApt.clientName,
-            clientPhone: createdApt.clientPhone,
-            pointsEarned: createdApt.pointsEarned,
-            tryOnImageUrl: createdApt.attachedHaircut?.previewImageUrl,
-          },
-          ...prev,
-        ]);
-        setLoyaltyPoints((prev) => prev + createdApt.pointsEarned);
-        setLoyaltyHistory((prev) => [
-          {
-            id: `lh-${Date.now()}`,
-            date: createdApt.date,
-            description: `Reserva (${createdApt.source === 'phone' ? 'Llamada' : 'Online'}): ${createdApt.serviceName}`,
-            pointsDelta: createdApt.pointsEarned,
-            orderCode: createdApt.bookingCode,
-          },
-          ...prev,
-        ]);
-      }}
-      onBarberStatusChangedCallback={(barberId, newStatus) => {
-        const mappedChairStatus: ChairStatus =
-          newStatus === 'disponible'
-            ? 'libre'
-            : newStatus === 'en_corte'
-            ? 'ocupado'
-            : 'fuera';
-        handleUpdateChairStatus(barberId, mappedChairStatus);
-      }}
-    >
+    <BarberShopProvider>
       <AppShell
         brandName="LA BARBERÍA RD"
         activeView={activeView}
-        onSelectView={(v) => setActiveView(v)}
+        onSelectView={handleSelectViewWithGuard}
         freeChairsCount={chairs.filter((c) => c.status === 'libre').length}
         totalChairsCount={chairs.length}
         loyaltyPoints={loyaltyPoints}
@@ -1216,12 +1650,15 @@ export default function App() {
         cartTotalQty={cartItemsCount}
         watchedChairsCount={watchedChairIds.length}
         pushHistoryCount={pushAlertHistory.length}
+        activeSession={activeSession}
+        onOpenStaffLoginModal={() => setLoginModalOpen(true)}
+        onLogoutStaff={handleLogoutStaff}
         onOpenLoyaltyModal={() => setLoyaltyModalOpen(true)}
         onOpenCartDrawer={() => setCartDrawerOpen(true)}
         onOpenPushHistoryModal={() => setPushHistoryModalOpen(true)}
         onSimulatePushNow={handleSimulateOccupiedToFreePush}
         onJumpToBookingSection={() =>
-          window.scrollTo({ top: 180, behavior: 'smooth' })
+          window.scrollTo({ top: 200, behavior: 'smooth' })
         }
         floatingAlerts={
           livePushAlerts.length > 0 ? (
@@ -1232,12 +1669,12 @@ export default function App() {
               {livePushAlerts.map((alert) => (
                 <div
                   key={alert.id}
-                  className="pointer-events-auto bg-[#16161A] border-2 border-[#22C55E] rounded-2xl p-4 shadow-2xl space-y-2.5"
+                  className="pointer-events-auto bg-[#16161A] border-2 border-[#22C55E] rounded-2xl p-5 shadow-2xl space-y-3"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-mono-tabular text-[#22C55E]">
                       <BellRing className="w-4 h-4 shrink-0" />
-                      <span>PUSH API · {alert.timestamp}</span>
+                      <span>SILLA LIBERADA · {alert.timestamp}</span>
                     </div>
                     <button
                       type="button"
@@ -1246,23 +1683,20 @@ export default function App() {
                           prev.filter((item) => item.id !== alert.id)
                         )
                       }
-                      className="min-h-[36px] min-w-[36px] text-xs text-[#9ca3af] hover:text-[#f4f4f6] cursor-pointer"
+                      className="min-h-[32px] min-w-[32px] text-xs text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
                     >
                       ✕
                     </button>
                   </div>
 
-                  <div className="font-display text-xl font-bold text-[#f4f4f6]">
+                  <div className="font-display text-xl font-bold text-[#F4F4F6]">
                     {alert.title}
                   </div>
-                  <p className="text-xs text-[#9ca3af] leading-relaxed">
+                  <p className="text-xs text-[#A1A1AA] leading-relaxed">
                     {alert.body}
                   </p>
 
-                  <div className="pt-2 border-t border-[#2a2a35] flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-mono-tabular text-[#D9A05B]">
-                      Vía: {alert.deliveredVia}
-                    </span>
+                  <div className="pt-2 border-t border-[#26262E] flex items-center justify-end">
                     <button
                       type="button"
                       onClick={() => {
@@ -1274,11 +1708,11 @@ export default function App() {
                         setLivePushAlerts((prev) =>
                           prev.filter((item) => item.id !== alert.id)
                         );
-                        window.scrollTo({ top: 320, behavior: 'smooth' });
+                        window.scrollTo({ top: 260, behavior: 'smooth' });
                       }}
-                      className="min-h-[42px] px-3.5 py-2 text-xs font-semibold bg-[#22C55E] text-[#0B0B0D] rounded-xl hover:bg-[#16a34a] cursor-pointer"
+                      className="min-h-[42px] px-4 py-2 text-xs font-bold bg-[#22C55E] text-[#0B0B0D] rounded-xl hover:bg-[#16a34a] cursor-pointer"
                     >
-                      Reservar Silla #0{alert.chairNumber} Ahora →
+                      Seleccionar Silla #0{alert.chairNumber} →
                     </button>
                   </div>
                 </div>
@@ -1287,119 +1721,127 @@ export default function App() {
           ) : null
         }
       >
-        {/* =========================================================
-            VISTA 1: CLIENTE (PUSH API + MAPA EN VIVO + RESERVA)
-           ========================================================= */}
+        {/* =====================================================================
+            VISTA A.1: PÚBLICO & CLIENTES — INICIO & RESERVA RÁPIDA (UNIFICADA Y LIMPIA)
+           ===================================================================== */}
         {activeView === 'cliente' && (
           <div className="space-y-10">
-            {/* WEB PUSH API REAL-TIME MONITOR & SIMULATOR BAR */}
-            <section className="bg-[#18181d] border-2 border-[#d4af37]/70 rounded-xl p-6">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-mono-tabular text-[#d4af37]">
-                    <BellRing className="w-4 h-4 text-[#22c55e]" />
-                    <span>SERVICIO WEB PUSH API EN TIEMPO REAL</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      Service Worker: {swRegistered ? 'Activo (/sw-push.js)' : 'Modo Stream Local'}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      Permiso Navegador:{' '}
-                      {pushPermission === 'granted'
-                        ? 'Concedido'
-                        : pushPermission === 'denied'
-                        ? 'Bloqueado en navegador (Toast + Audio Activo)'
-                        : 'Listo para activar'}
-                    </span>
+            {/* Hero Aspiracional Limpio */}
+            <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 md:p-10 shadow-2xl">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                <div className="space-y-3 max-w-2xl">
+                  <div className="inline-flex items-center gap-2 text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B]">
+                    <Scissors className="w-3.5 h-3.5" />
+                    <span>EXPERIENCIA DE GROOMING &amp; SASTRERÍA CAPILAR</span>
                   </div>
-                  <h2 className="font-display text-2xl md:text-3xl font-semibold text-[#f4f4f6]">
-                    Alerta instantánea cuando tu silla seleccionada pase de Ocupado a Libre
-                  </h2>
-                  <p className="text-xs md:text-sm text-[#9ca3af] max-w-3xl">
-                    Selecciona cualquier silla <strong className="text-[#f59e0b]">Ocupada</strong> en el mapa (como la Silla #02 de Starlin o Silla #04 de Jordy) para suscribirte. En cuanto el barbero termine el corte y cambie su estado a <strong className="text-[#22c55e]">Libre</strong>, recibirás una notificación Web Push con alerta sonora.
+                  <h1 className="font-display text-3xl sm:text-4xl md:text-5xl font-bold text-[#F4F4F6] leading-tight">
+                    Reserva tu silla en tiempo real sin esperas
+                  </h1>
+                  <p className="text-sm text-[#A1A1AA] leading-relaxed">
+                    Explora el plano en vivo de la barbería, elige tu barbero de confianza o prueba cómo te queda un corte con inteligencia artificial antes de sentarte en la silla.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 shrink-0">
-                  {pushPermission !== 'granted' && (
-                    <button
-                      type="button"
-                      onClick={handleEnableWebPushPermission}
-                      className="min-h-[44px] px-4 py-2.5 text-xs font-semibold bg-[#0d0d10] border border-[#d4af37] text-[#d4af37] rounded-lg hover:bg-[#202027] flex items-center gap-2 cursor-pointer"
-                    >
-                      <Bell className="w-4 h-4" />
-                      <span>Activar Permiso Push del Navegador</span>
-                    </button>
-                  )}
-
                   <button
                     type="button"
-                    onClick={handleSimulateOccupiedToFreePush}
-                    className="min-h-[44px] px-5 py-2.5 text-xs font-semibold bg-[#22c55e] text-[#0d0d10] rounded-lg hover:bg-[#16a34a] transition-colors flex items-center gap-2 cursor-pointer"
+                    onClick={() => setActiveView('tryon')}
+                    className="min-h-[50px] px-6 py-3 text-xs sm:text-sm font-bold bg-[#0B0B0D] text-[#D9A05B] border-2 border-[#D9A05B] rounded-2xl hover:bg-[#D9A05B] hover:text-[#0B0B0D] transition-all flex items-center gap-2.5 cursor-pointer"
                   >
-                    <Volume2 className="w-4 h-4" />
-                    <span>Probar Push Ahora (Pasar Silla Ocupada → Libre)</span>
+                    <Sparkles className="w-4 h-4" />
+                    <span>Probar Corte con IA</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('tienda')}
+                    className="min-h-[50px] px-5 py-3 text-xs sm:text-sm font-semibold bg-[#0B0B0D] text-[#F4F4F6] border border-[#26262E] rounded-2xl hover:border-[#D9A05B] transition-all flex items-center gap-2 cursor-pointer"
+                  >
+                    <ShoppingBag className="w-4 h-4 text-[#D9A05B]" />
+                    <span>Catálogo &amp; Grooming</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Indicador de Flujo en 3 Pasos Claros */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-8 pt-6 border-t border-[#26262E]">
+                <div className="p-4 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-center gap-3.5">
+                  <span className="w-9 h-9 rounded-xl bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular font-bold text-xs flex items-center justify-center shrink-0">
+                    01
+                  </span>
+                  <div>
+                    <div className="text-xs font-bold text-[#F4F4F6]">
+                      1. Elige tu Corte / Servicio
+                    </div>
+                    <div className="text-[11px] text-[#A1A1AA]">
+                      Precios transparentes y beneficio VIP automático
+                    </div>
+                  </div>
+                </div>
+                <div className="p-4 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-center gap-3.5">
+                  <span className="w-9 h-9 rounded-xl bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular font-bold text-xs flex items-center justify-center shrink-0">
+                    02
+                  </span>
+                  <div>
+                    <div className="text-xs font-bold text-[#F4F4F6]">
+                      2. Elige tu Barbero o Silla en el Mapa
+                    </div>
+                    <div className="text-[11px] text-[#A1A1AA]">
+                      Toca cualquier estación en el plano en tiempo real
+                    </div>
+                  </div>
+                </div>
+                <div className="p-4 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-center gap-3.5">
+                  <span className="w-9 h-9 rounded-xl bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular font-bold text-xs flex items-center justify-center shrink-0">
+                    03
+                  </span>
+                  <div>
+                    <div className="text-xs font-bold text-[#F4F4F6]">
+                      3. Fecha, Hora y Confirmación
+                    </div>
+                    <div className="text-[11px] text-[#A1A1AA]">
+                      Confirmación inmediata con puntos VIP y WhatsApp
+                    </div>
+                  </div>
                 </div>
               </div>
             </section>
 
-            {/* MÓDULO INTEGRAL DE RESERVAS (DOBLE FLUJO: RESERVA ONLINE + RECEPCIÓN POR LLAMADA < 15s) */}
-            <BookingModule onOpenTryOnWizard={() => setActiveView('tryon')} />
-
-            {/* MAPA EN VIVO + FORMULARIO DE RESERVA RÁPIDO DE SILLA */}
+            {/* EXPERIENCIA UNIFICADA: MAPA VISUAL DE SILLAS (SOLO LECTURA) + FORMULARIO ÚNICO EN 3 PASOS */}
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* Left 7 Cols: Interactive Floor Map */}
-              <div className="lg:col-span-7 bg-[#18181d] border border-[#2a2a35] rounded-lg p-6">
-                <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-5 border-b border-[#2a2a35]">
+              {/* Columna Izquierda (7 Cols): Mapa Visual de Sillas en Modo Solo Lectura para Cliente */}
+              <div className="lg:col-span-7 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#26262E]">
                   <div>
-                    <div className="text-xs text-[#d4af37] mb-0.5">Módulo 1 · Plano en Vivo</div>
-                    <h2 className="font-display text-2xl font-semibold text-[#f4f4f6]">
-                      Mapa Interactivo de Sillas
+                    <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
+                      PLANO EN TIEMPO REAL · SELECCIÓN DIRECTA
+                    </span>
+                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6] mt-1">
+                      Mapa Visual de Sillas
                     </h2>
-                    <p className="text-xs text-[#9ca3af]">
-                      {isMapEditMode
-                        ? 'MODO EDICIÓN ACTIVO: Arrastra cada silla con el mouse o pantalla táctil.'
-                        : 'Toca una silla para seleccionarla o activar la vigilancia Push cuando esté ocupada.'}
+                    <p className="text-xs text-[#A1A1AA] mt-1">
+                      Haz clic en cualquier silla para elegir a tu barbero. Si una silla está en corte, puedes activar un aviso para enterarte cuando quede libre.
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setIsMapEditMode((prev) => !prev)}
-                    className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      isMapEditMode
-                        ? 'bg-[#d4af37] text-[#0d0d10] border-[#d4af37]'
-                        : 'bg-[#0d0d10] text-[#f4f4f6] border-[#2a2a35] hover:border-[#d4af37]'
-                    }`}
-                  >
-                    {isMapEditMode ? 'Guardar Plano' : 'Modo Edición (Mover Sillas)'}
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-[#9ca3af] mb-4">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="text-[#22c55e] font-medium">[Verde: Libre]</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-[#f59e0b] font-medium">[Ámbar: Ocupado en corte]</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-[#ef4444] font-medium">[Rojo: Fuera de turno]</span>
+                  {/* Leyenda clara de estados */}
+                  <div className="flex flex-wrap items-center gap-3 text-xs bg-[#0B0B0D] px-4 py-2.5 rounded-2xl border border-[#26262E] shrink-0">
+                    <span className="flex items-center gap-1.5 text-[#22c55e] font-semibold">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#22c55e]" />
+                      Libre
+                    </span>
+                    <span className="flex items-center gap-1.5 text-[#f59e0b] font-semibold">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#f59e0b]" />
+                      Ocupado
+                    </span>
+                    <span className="flex items-center gap-1.5 text-[#ef4444] font-semibold">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#ef4444]" />
+                      Descanso
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveView('tryon')}
-                    className="text-xs font-semibold text-[#d4af37] hover:underline flex items-center gap-1 cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Abrir Prueba Virtual de Corte IA →</span>
-                  </button>
                 </div>
 
+                {/* Lienzo del Plano de la Barbería (Modo Solo Lectura para Cliente) */}
                 <div
-                  ref={floorPlanRef}
-                  onPointerMove={handleFloorPointerMove}
-                  onPointerUp={handleFloorPointerUp}
                   className="barber-floor-canvas bg-[#0B0B0D] border border-[#26262E] rounded-2xl"
                   style={{
                     backgroundImage:
@@ -1407,15 +1849,19 @@ export default function App() {
                     backgroundSize: '36px 36px',
                   }}
                 >
-                  <div className="absolute top-3 left-3 px-2.5 py-1 bg-[#16161A]/90 border border-[#26262E] rounded-lg text-[10px] sm:text-[11px] text-[#A1A1AA]">
-                    Entrada / Recepción &amp; Caja
+                  <div className="absolute top-3 left-3 px-3 py-1.5 bg-[#16161A]/90 border border-[#26262E] rounded-xl text-[11px] text-[#A1A1AA]">
+                    Recepción &amp; Lounge
                   </div>
-                  <div className="absolute top-3 right-3 px-2.5 py-1 bg-[#16161A]/90 border border-[#26262E] rounded-lg text-[10px] sm:text-[11px] text-[#A1A1AA]">
-                    Zona de Lavado &amp; Vapor
+                  <div className="absolute top-3 right-3 px-3 py-1.5 bg-[#16161A]/90 border border-[#26262E] rounded-xl text-[11px] text-[#A1A1AA]">
+                    Zona Vapor &amp; Toalla Caliente
                   </div>
-                  <div className="absolute bottom-3 left-3 right-3 px-3.5 py-1.5 bg-[#16161A]/90 border border-[#26262E] rounded-lg flex items-center justify-between text-[10px] sm:text-[11px] text-[#A1A1AA]">
-                    <span className="truncate">Sala de Espera VIP · Café Dominicano &amp; Alertas Push</span>
-                    <span className="font-mono-tabular shrink-0 ml-2">Espejos LED</span>
+                  <div className="absolute bottom-3 left-3 right-3 px-4 py-2 bg-[#16161A]/90 border border-[#26262E] rounded-xl flex items-center justify-between text-[11px] text-[#A1A1AA]">
+                    <span className="truncate">
+                      Sala VIP · Selecciona tu estación favorita tocando la tarjeta
+                    </span>
+                    <span className="font-mono-tabular text-[#D9A05B] shrink-0 ml-2">
+                      {chairs.filter((c) => c.status === 'libre').length} disponibles ahora
+                    </span>
                   </div>
 
                   {chairs.map((chair) => {
@@ -1426,140 +1872,162 @@ export default function App() {
                     return (
                       <div
                         key={chair.id}
-                        onPointerDown={(e) => handleChairPointerDown(e, chair.id)}
+                        onClick={() => {
+                          setBookingForm((prev) => ({
+                            ...prev,
+                            chairId: chair.id,
+                          }));
+                          setBookingFeedback(null);
+                        }}
                         style={{
                           left: `${chair.x}%`,
                           top: `${chair.y}%`,
                         }}
-                        className={`barber-chair-node p-2.5 rounded-xl bg-[#16161A] border-2 ${
+                        className={`barber-chair-node p-3 rounded-2xl bg-[#16161A] border-2 transition-all cursor-pointer hover:bg-[#1E1E24] ${
                           meta.borderClass
                         } ${
-                          isMapEditMode
-                            ? 'cursor-grab active:cursor-grabbing ring-2 ring-[#D9A05B]/50'
-                            : 'cursor-pointer hover:bg-[#202027]'
-                        } ${isSelected && !isMapEditMode ? 'ring-2 ring-[#D9A05B]' : ''}`}
+                          isSelected
+                            ? 'ring-4 ring-[#D9A05B]/45 shadow-[0_0_25px_rgba(217,160,91,0.25)]'
+                            : ''
+                        }`}
                       >
-                        <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-mono-tabular mb-1">
-                          <span className="font-bold text-[#F4F4F6]">SILLA #0{chair.number}</span>
-                          <span className={`font-semibold ${meta.textClass}`}>{meta.shortLabel}</span>
+                        <div className="flex items-center justify-between text-[11px] font-mono-tabular mb-1">
+                          <span className="font-bold text-[#F4F4F6]">
+                            SILLA #0{chair.number}
+                          </span>
+                          <span className={`font-semibold ${meta.textClass}`}>
+                            {meta.shortLabel}
+                          </span>
                         </div>
-                        <div className="text-xs font-semibold text-[#F4F4F6] truncate">
+                        <div className="text-xs font-bold text-[#F4F4F6] truncate">
                           {chair.barberName}
                         </div>
                         <div className="text-[10px] text-[#A1A1AA] truncate mb-1.5">
                           {chair.specialty}
                         </div>
 
-                        {/* Quick Push Alert Watch Button directly on Occupied Chairs */}
-                        {!isMapEditMode && chair.status === 'ocupado' && (
+                        {chair.status === 'ocupado' && (
                           <button
                             type="button"
-                            onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => {
                               e.stopPropagation();
                               toggleWatchChairPush(chair.id);
                             }}
-                            className={`w-full min-h-[34px] py-1 px-2 rounded-lg text-[10px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                            className={`w-full min-h-[32px] py-1 px-2.5 rounded-lg text-[10px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                               isWatched
                                 ? 'bg-[#D9A05B] text-[#0B0B0D]'
                                 : 'bg-[#0B0B0D] text-[#D9A05B] border border-[#D9A05B]/60'
                             }`}
                           >
                             <BellRing className="w-3 h-3 shrink-0" />
-                            <span className="truncate">{isWatched ? 'Push Activo' : 'Avisar al liberar'}</span>
+                            <span className="truncate">
+                              {isWatched ? 'Aviso Activo' : 'Avisar al liberar'}
+                            </span>
                           </button>
                         )}
                       </div>
                     );
                   })}
                 </div>
+
+                {/* Tarjeta Resumen del Barbero Seleccionado en el Mapa */}
+                <div className="p-5 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-0.5 rounded-md bg-[#D9A05B]/15 text-[#D9A05B] font-mono-tabular text-xs font-bold">
+                        SILLA #0{selectedChairObj.number} SELECCIONADA
+                      </span>
+                      <span
+                        className={`text-xs font-semibold ${
+                          getStatusMeta(selectedChairObj.status).textClass
+                        }`}
+                      >
+                        · {getStatusMeta(selectedChairObj.status).label}
+                      </span>
+                    </div>
+                    <h3 className="font-display text-xl font-bold text-[#F4F4F6]">
+                      {selectedChairObj.barberName}
+                    </h3>
+                    <p className="text-xs text-[#A1A1AA]">
+                      Especialidad: {selectedChairObj.specialty}
+                    </p>
+                  </div>
+
+                  {selectedChairObj.status === 'ocupado' && (
+                    <button
+                      type="button"
+                      onClick={() => toggleWatchChairPush(selectedChairObj.id)}
+                      className={`min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shrink-0 cursor-pointer transition-colors ${
+                        isSelectedChairWatched
+                          ? 'bg-[#22c55e] text-[#0B0B0D]'
+                          : 'bg-[#16161A] text-[#D9A05B] border border-[#D9A05B]'
+                      }`}
+                    >
+                      {isSelectedChairWatched ? (
+                        <>
+                          <Check className="w-4 h-4" />
+                          <span>Aviso activado al liberar</span>
+                        </>
+                      ) : (
+                        <>
+                          <Bell className="w-4 h-4" />
+                          <span>Notificarme cuando quede libre</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {/* Right 5 Cols: Client Booking Form + Chair Push Subscription */}
-              <div className="lg:col-span-5 bg-[#18181d] border border-[#2a2a35] rounded-lg p-6">
-                <div className="pb-4 mb-4 border-b border-[#2a2a35]">
-                  <div className="text-xs text-[#d4af37] mb-0.5">
-                    Módulo 2 · Reserva con Beneficio Nivel {vipTier.name}
-                  </div>
-                  <h2 className="font-display text-2xl font-semibold text-[#f4f4f6]">
-                    Agenda tu Silla Ahora
+              {/* Columna Derecha (5 Cols): Único Formulario Unificado de Reserva en 3 Pasos */}
+              <div className="lg:col-span-5 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+                <div className="pb-5 border-b border-[#26262E]">
+                  <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
+                    RESERVA DIRECTA · BENEFICIO NIVEL {vipTier.name.toUpperCase()}
+                  </span>
+                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6] mt-1">
+                    Agenda tu Turno
                   </h2>
-                  <p className="text-xs text-[#9ca3af]">
+                  <p className="text-xs text-[#A1A1AA] mt-1">
                     {vipTier.discountRate > 0 ? (
                       <>
-                        Precio con tu <strong className="text-[#22c55e]">{Math.round(vipTier.discountRate * 100)}% Descuento Nivel {vipTier.name}</strong>:{' '}
-                        <strong className="text-[#d4af37] font-mono-tabular">${serviceFinalPrice} USD</strong>{' '}
-                        <span className="line-through">${selectedServiceObj.price}</span>
+                        Tarifa con tu{' '}
+                        <strong className="text-[#22c55e]">
+                          {Math.round(vipTier.discountRate * 100)}% de descuento VIP
+                        </strong>
+                        :{' '}
+                        <strong className="text-[#D9A05B] font-mono-tabular">
+                          ${serviceFinalPrice} USD
+                        </strong>{' '}
+                        <span className="line-through opacity-70">
+                          ${selectedServiceObj.price}
+                        </span>
                       </>
                     ) : (
                       <>
-                        Acumulas <strong className="text-[#d4af37] font-mono-tabular">+{selectedServiceObj.price * POINTS_PER_DOLLAR} Puntos VIP</strong> al agendar.
+                        Acumulas{' '}
+                        <strong className="text-[#D9A05B] font-mono-tabular">
+                          +{selectedServiceObj.price * POINTS_PER_DOLLAR} Puntos VIP
+                        </strong>{' '}
+                        al confirmar tu reserva.
                       </>
                     )}
                   </p>
                 </div>
 
-                {/* Real-Time Chair Push Subscription Box when selected chair is 'ocupado' */}
-                {selectedChairObj.status === 'ocupado' && (
-                  <div className="mb-4 p-3.5 bg-[#0d0d10] border border-[#f59e0b] rounded-lg space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] font-mono-tabular text-[#f59e0b]">
-                          SILLA #0{selectedChairObj.number} ACTUALMENTE EN CORTE (OCUPADA)
-                        </div>
-                        <p className="text-xs text-[#f4f4f6] mt-0.5">
-                          ¿Esperas a <strong>{selectedChairObj.nickname}</strong>? Activa la alerta Push para recibir un aviso apenas pase a <strong>Libre</strong>.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => toggleWatchChairPush(selectedChairObj.id)}
-                        className={`flex-1 py-2 px-3 rounded text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
-                          isSelectedChairWatched
-                            ? 'bg-[#22c55e] text-[#0d0d10]'
-                            : 'bg-[#d4af37] text-[#0d0d10]'
-                        }`}
-                      >
-                        {isSelectedChairWatched ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Alerta Push Activada para Silla #0{selectedChairObj.number}</span>
-                          </>
-                        ) : (
-                          <>
-                            <BellRing className="w-3.5 h-3.5" />
-                            <span>Notificarme cuando pase a Libre</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleUpdateChairStatus(selectedChairObj.id, 'libre')}
-                        className="py-2 px-3 rounded text-xs font-semibold bg-[#18181d] border border-[#2a2a35] hover:border-[#22c55e] text-[#22c55e] cursor-pointer"
-                      >
-                        Simular Liberación
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 {attachedTryOnBooking && (
-                  <div className="mb-4 p-3.5 bg-[#0d0d10] border border-[#22c55e] rounded-lg flex items-center justify-between gap-3">
+                  <div className="p-4 bg-[#0B0B0D] border border-[#22c55e] rounded-2xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <img
                         src={attachedTryOnBooking.imageUrl}
                         alt="Resultado Prueba Virtual adjunto"
-                        className="w-14 h-14 rounded object-cover border border-[#d4af37]"
+                        className="w-14 h-14 rounded-xl object-cover border border-[#D9A05B]"
                       />
                       <div>
-                        <div className="text-[11px] font-mono-tabular text-[#22c55e]">
-                          PRUEBA VIRTUAL IA ADJUNTA
+                        <div className="text-[11px] font-mono-tabular text-[#22c55e] font-bold">
+                          CORTE IA ADJUNTO A TU CITA
                         </div>
-                        <div className="text-xs font-semibold text-[#f4f4f6]">
+                        <div className="text-xs font-semibold text-[#F4F4F6]">
                           Estilo: {attachedTryOnBooking.styleName}
                         </div>
                       </div>
@@ -1567,41 +2035,36 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setAttachedTryOnBooking(null)}
-                      className="text-xs text-[#9ca3af] hover:text-[#ef4444] cursor-pointer"
+                      className="text-xs text-[#A1A1AA] hover:text-[#ef4444] cursor-pointer"
                     >
                       Quitar
                     </button>
                   </div>
                 )}
 
-                <form onSubmit={handleBookingSubmit} className="space-y-4" noValidate>
-                  <div>
-                    <label htmlFor="bookChair" className="block text-xs font-medium text-[#f4f4f6] mb-1.5">
-                      1. Silla y Barbero Seleccionado *
-                    </label>
-                    <select
-                      id="bookChair"
-                      value={bookingForm.chairId}
-                      onChange={(e) => setBookingForm({ ...bookingForm, chairId: e.target.value })}
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
+                <form
+                  onSubmit={handleBookingSubmit}
+                  className="space-y-5"
+                  noValidate
+                >
+                  {/* PASO 1: Elige tu Corte / Servicio */}
+                  <div className="space-y-2">
+                    <label
+                      htmlFor="bookService"
+                      className="block text-xs font-bold uppercase tracking-wider text-[#D9A05B]"
                     >
-                      {chairs.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          Silla #0{c.number} — {c.barberName} [{getStatusMeta(c.status).shortLabel}]
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="bookService" className="block text-xs font-medium text-[#f4f4f6] mb-1.5">
-                      2. Servicio del Catálogo *
+                      Paso 1 · Elige tu Corte o Servicio
                     </label>
                     <select
                       id="bookService"
                       value={bookingForm.serviceId}
-                      onChange={(e) => setBookingForm({ ...bookingForm, serviceId: e.target.value })}
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
+                      onChange={(e) =>
+                        setBookingForm({
+                          ...bookingForm,
+                          serviceId: e.target.value,
+                        })
+                      }
+                      className="w-full min-h-[48px] px-4 py-3 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
                     >
                       {services.map((srv) => (
                         <option key={srv.id} value={srv.id}>
@@ -1609,72 +2072,142 @@ export default function App() {
                         </option>
                       ))}
                     </select>
+                    <p className="text-[11px] text-[#A1A1AA] leading-relaxed">
+                      {selectedServiceObj.description}
+                    </p>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  {/* PASO 2: Elige tu Barbero o Silla en el Mapa */}
+                  <div className="space-y-2">
+                    <label
+                      htmlFor="bookChair"
+                      className="block text-xs font-bold uppercase tracking-wider text-[#D9A05B]"
+                    >
+                      Paso 2 · Barbero o Silla (Sincronizado con el Mapa)
+                    </label>
+                    <select
+                      id="bookChair"
+                      value={bookingForm.chairId}
+                      onChange={(e) =>
+                        setBookingForm({
+                          ...bookingForm,
+                          chairId: e.target.value,
+                        })
+                      }
+                      className="w-full min-h-[48px] px-4 py-3 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                    >
+                      {chairs.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          Silla #0{c.number} — {c.barberName} [
+                          {getStatusMeta(c.status).shortLabel}]
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* PASO 3: Fecha, Hora y Tus Datos de Confirmación */}
+                  <div className="space-y-4 pt-2 border-t border-[#26262E]">
+                    <div className="text-xs font-bold uppercase tracking-wider text-[#D9A05B]">
+                      Paso 3 · Fecha, Hora y Confirmación
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label
+                          htmlFor="bookDate"
+                          className="block text-xs font-medium text-[#F4F4F6] mb-1.5"
+                        >
+                          Fecha
+                        </label>
+                        <input
+                          id="bookDate"
+                          type="date"
+                          value={bookingForm.date}
+                          onChange={(e) =>
+                            setBookingForm({
+                              ...bookingForm,
+                              date: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[48px] px-3.5 py-2.5 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="bookTime"
+                          className="block text-xs font-medium text-[#F4F4F6] mb-1.5"
+                        >
+                          Hora Disponible
+                        </label>
+                        <select
+                          id="bookTime"
+                          value={bookingForm.time}
+                          onChange={(e) =>
+                            setBookingForm({
+                              ...bookingForm,
+                              time: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[48px] px-3.5 py-2.5 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                        >
+                          {availableScheduleHours.map((t) => (
+                            <option key={t} value={t}>
+                              {t} hrs
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
                     <div>
-                      <label htmlFor="bookDate" className="block text-xs font-medium text-[#f4f4f6] mb-1.5">
-                        3. Fecha *
+                      <label
+                        htmlFor="clientName"
+                        className="block text-xs font-medium text-[#F4F4F6] mb-1.5"
+                      >
+                        Tu Nombre Completo
                       </label>
                       <input
-                        id="bookDate"
-                        type="date"
-                        value={bookingForm.date}
-                        onChange={(e) => setBookingForm({ ...bookingForm, date: e.target.value })}
-                        className="w-full px-3 py-2.5 text-sm font-mono-tabular bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
+                        id="clientName"
+                        type="text"
+                        placeholder="Ej. Carlos Gómez"
+                        value={bookingForm.clientName}
+                        onChange={(e) =>
+                          setBookingForm({
+                            ...bookingForm,
+                            clientName: e.target.value,
+                          })
+                        }
+                        className="w-full min-h-[48px] px-4 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
                       />
                     </div>
+
                     <div>
-                      <label htmlFor="bookTime" className="block text-xs font-medium text-[#f4f4f6] mb-1.5">
-                        4. Hora Exacta *
-                      </label>
-                      <select
-                        id="bookTime"
-                        value={bookingForm.time}
-                        onChange={(e) => setBookingForm({ ...bookingForm, time: e.target.value })}
-                        className="w-full px-3 py-2.5 text-sm font-mono-tabular bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
+                      <label
+                        htmlFor="clientPhone"
+                        className="block text-xs font-medium text-[#F4F4F6] mb-1.5"
                       >
-                        {['09:00', '10:00', '11:00', '12:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00'].map((t) => (
-                          <option key={t} value={t}>
-                            {t} h
-                          </option>
-                        ))}
-                      </select>
+                        Tu WhatsApp (para confirmación)
+                      </label>
+                      <input
+                        id="clientPhone"
+                        type="tel"
+                        placeholder="Ej. 8095551234"
+                        value={bookingForm.clientPhone}
+                        onChange={(e) =>
+                          setBookingForm({
+                            ...bookingForm,
+                            clientPhone: e.target.value,
+                          })
+                        }
+                        className="w-full min-h-[48px] px-4 py-2.5 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                      />
                     </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="clientName" className="block text-xs font-medium text-[#f4f4f6] mb-1.5">
-                      5. Tu Nombre *
-                    </label>
-                    <input
-                      id="clientName"
-                      type="text"
-                      placeholder="Ej. Kelvin Almonte"
-                      value={bookingForm.clientName}
-                      onChange={(e) => setBookingForm({ ...bookingForm, clientName: e.target.value })}
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="clientPhone" className="block text-xs font-medium text-[#f4f4f6] mb-1.5">
-                      6. Teléfono WhatsApp *
-                    </label>
-                    <input
-                      id="clientPhone"
-                      type="tel"
-                      placeholder="Ej. 18095551234"
-                      value={bookingForm.clientPhone}
-                      onChange={(e) => setBookingForm({ ...bookingForm, clientPhone: e.target.value })}
-                      className="w-full px-3.5 py-2.5 text-sm font-mono-tabular bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
-                    />
                   </div>
 
                   {bookingFeedback && (
                     <div
                       role="alert"
-                      className="p-3 rounded text-xs border bg-[#ef4444]/10 border-[#ef4444] text-[#f4f4f6]"
+                      className="p-3.5 rounded-xl text-xs border bg-[#ef4444]/10 border-[#ef4444]/50 text-[#fca5a5]"
                     >
                       {bookingFeedback.message}
                     </div>
@@ -1682,72 +2215,26 @@ export default function App() {
 
                   <button
                     type="submit"
-                    className="min-h-[48px] w-full py-3.5 px-5 text-xs font-semibold bg-[#d4af37] text-[#0d0d10] rounded hover:bg-[#e5c349] transition-colors cursor-pointer"
+                    className="min-h-[54px] w-full py-4 px-6 text-sm font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-2xl hover:bg-[#E5B26F] transition-all cursor-pointer shadow-xl flex items-center justify-center gap-2"
                   >
-                    Confirmar Turno (${serviceFinalPrice} USD · +{Math.round(serviceFinalPrice * POINTS_PER_DOLLAR)} pts)
+                    <CalendarCheck className="w-5 h-5" />
+                    <span>
+                      Confirmar Reserva (${serviceFinalPrice} USD · +
+                      {Math.round(serviceFinalPrice * POINTS_PER_DOLLAR)} pts VIP)
+                    </span>
                   </button>
                 </form>
-              </div>
-            </section>
-
-            {/* TURNOS AGENDADOS CON WHATSAPP PRE-TURNO */}
-            <section className="pt-8 border-t border-[#2a2a35]">
-              <h2 className="font-display text-2xl font-semibold text-[#f4f4f6] mb-4">
-                Turnos Agendados &amp; Recordatorio Directo por WhatsApp
-              </h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {appointments.map((apt) => (
-                  <div
-                    key={apt.id}
-                    className="bg-[#18181d] border border-[#2a2a35] rounded-lg p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <div className="text-xs font-mono-tabular text-[#d4af37] mb-1">
-                          {apt.date} · {apt.time} h · ${apt.servicePrice} USD (+{apt.pointsEarned} pts)
-                        </div>
-                        <div className="font-display text-xl font-semibold text-[#f4f4f6]">
-                          Cliente: {apt.clientName}
-                        </div>
-                        <div className="text-xs text-[#9ca3af] mt-1">
-                          {apt.serviceName} · Barbero: <strong className="text-[#f4f4f6]">{apt.barberName}</strong>
-                        </div>
-                      </div>
-                      {apt.tryOnImageUrl && (
-                        <img
-                          src={apt.tryOnImageUrl}
-                          alt="Referencia IA Try-On"
-                          className="w-14 h-14 rounded object-cover border border-[#d4af37] shrink-0"
-                        />
-                      )}
-                    </div>
-
-                    <div className="pt-3 border-t border-[#2a2a35] flex items-center justify-between gap-3">
-                      <span className="text-xs font-mono-tabular text-[#9ca3af]">
-                        +{apt.clientPhone}
-                      </span>
-                      <a
-                        href={buildAppointmentWhatsAppUrl(apt)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3.5 py-2 text-xs font-semibold bg-[#22c55e] text-[#0d0d10] rounded hover:bg-[#16a34a]"
-                      >
-                        Enviar recordatorio WhatsApp
-                      </a>
-                    </div>
-                  </div>
-                ))}
               </div>
             </section>
           </div>
         )}
 
-        {/* =========================================================
-            VISTA 2: PRUEBA VIRTUAL DE CORTE DE CABELLO (IA)
-           ========================================================= */}
+        {/* =====================================================================
+            VISTA A.2: PRUEBA VIRTUAL DE CORTE DE CABELLO (IA TRY-ON)
+           ===================================================================== */}
         {activeView === 'tryon' && (
           <HairTryOnWizard
-            brandName="LA BARBERÍA RD · CABALLERO LAB"
+            brandName={BRAND_NAME}
             availableBarbers={chairs.map((c) => ({
               id: c.id,
               number: c.number,
@@ -1758,391 +2245,101 @@ export default function App() {
           />
         )}
 
-        {/* =========================================================
-            VISTA 3: BARBERO (OPERACIÓN EN VIVO + DISPARADOR PUSH API)
-           ========================================================= */}
-        {activeView === 'barbero' && (
-          <div className="space-y-10">
-            {/* TABLERO OPERATIVO DE AGENDA DIARIA, DISPONIBILIDAD 1-CLIC Y RECORDATORIO PRE-TURNO WHATSAPP */}
-            <BarberScheduleBoard />
-
-            <div className="pb-6 border-b border-[#2a2a35] flex flex-col md:flex-row md:items-end justify-between gap-4">
-              <div>
-                <div className="text-xs text-[#d4af37] mb-1">
-                  Módulo 3 · Operación de Piso &amp; Disparador Web Push API
+        {/* =====================================================================
+            VISTA A.3: CATÁLOGO DE CORTES & TIENDA DE GROOMING CABALLERO LAB
+           ===================================================================== */}
+        {activeView === 'tienda' && (
+          <div className="space-y-12">
+            {/* Vitrina de Cortes de Autor */}
+            <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-[#26262E]">
+                <div>
+                  <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
+                    COLECCIÓN DE CORTES &amp; SERVICIOS
+                  </span>
+                  <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#F4F4F6] mt-1">
+                    Vitrina de Cortes de Autor
+                  </h1>
                 </div>
-                <h1 className="font-display text-3xl md:text-4xl font-semibold text-[#f4f4f6]">
-                  Panel de Control para Barberos
-                </h1>
-                <p className="text-xs text-[#9ca3af] mt-1">
-                  Al cambiar cualquier silla de <strong className="text-[#f59e0b]">Ocupado</strong> a <strong className="text-[#22c55e]">Libre</strong>, el sistema dispara automáticamente una notificación <strong className="text-[#d4af37]">Web Push API</strong> a los clientes suscritos.
-                </p>
-              </div>
-
-              <div className="bg-[#18181d] border border-[#2a2a35] rounded-lg p-3.5">
-                <label htmlFor="waitSelect" className="block text-[11px] text-[#9ca3af] mb-1">
-                  Destinatario para aviso de "Silla Libre" por WhatsApp:
-                </label>
-                <select
-                  id="waitSelect"
-                  value={selectedWaitingPhone}
-                  onChange={(e) => setSelectedWaitingPhone(e.target.value)}
-                  className="px-3 py-1.5 text-xs bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
+                <button
+                  type="button"
+                  onClick={() => setActiveView('tryon')}
+                  className="self-start md:self-auto min-h-[46px] px-5 py-2.5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] flex items-center gap-2 cursor-pointer"
                 >
-                  {WAITING_CLIENTS.map((wc) => (
-                    <option key={wc.id} value={wc.phone}>
-                      {wc.name} (+{wc.phone}) — {wc.preferredCut}
-                    </option>
-                  ))}
-                </select>
+                  <Sparkles className="w-4 h-4" />
+                  <span>Probar Cortes en Mi Rostro con IA</span>
+                </button>
               </div>
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {chairs.map((chair) => {
-                const meta = getStatusMeta(chair.status);
-                const isWatched = watchedChairIds.includes(chair.id);
-
-                return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                {HAIRSTYLES_CATALOG.map((style) => (
                   <article
-                    key={chair.id}
-                    className={`bg-[#18181d] border-2 ${meta.borderClass} rounded-lg p-6 flex flex-col justify-between gap-6`}
+                    key={style.id}
+                    className="bg-[#0B0B0D] border border-[#26262E] hover:border-[#D9A05B]/60 rounded-2xl overflow-hidden flex flex-col justify-between transition-all"
                   >
-                    <div>
-                      <div className="flex items-center justify-between text-xs font-mono-tabular pb-3 mb-4 border-b border-[#2a2a35]">
-                        <span className="font-bold">ESTACIÓN #0{chair.number}</span>
-                        <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
-                      </div>
-                      <h2 className="font-display text-2xl font-semibold text-[#f4f4f6]">
-                        {chair.barberName}
-                      </h2>
-                      <p className="text-xs text-[#9ca3af] mt-0.5 mb-3">{chair.specialty}</p>
-
-                      <div className="text-[11px] font-mono-tabular text-[#d4af37] mb-4">
-                        {isWatched
-                          ? '🔔 Clientes suscritos a Push API en esta silla'
-                          : 'Sin suscripciones Push activas'}
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateChairStatus(chair.id, 'libre')}
-                          className={`py-2 px-2 text-xs font-semibold rounded border cursor-pointer ${
-                            chair.status === 'libre'
-                              ? 'bg-[#22c55e] text-[#0d0d10] border-[#22c55e]'
-                              : 'bg-[#0d0d10] text-[#9ca3af] border-[#2a2a35] hover:border-[#22c55e]'
-                          }`}
-                        >
-                          Libre (Push)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateChairStatus(chair.id, 'ocupado')}
-                          className={`py-2 px-2 text-xs font-semibold rounded border cursor-pointer ${
-                            chair.status === 'ocupado'
-                              ? 'bg-[#f59e0b] text-[#0d0d10] border-[#f59e0b]'
-                              : 'bg-[#0d0d10] text-[#9ca3af] border-[#2a2a35]'
-                          }`}
-                        >
-                          Ocupado
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateChairStatus(chair.id, 'fuera')}
-                          className={`py-2 px-2 text-xs font-semibold rounded border cursor-pointer ${
-                            chair.status === 'fuera'
-                              ? 'bg-[#ef4444] text-[#f4f4f6] border-[#ef4444]'
-                              : 'bg-[#0d0d10] text-[#9ca3af] border-[#2a2a35]'
-                          }`}
-                        >
-                          Descanso
-                        </button>
+                    <div className="relative aspect-[3/4] w-full bg-[#0B0B0D] overflow-hidden">
+                      <img
+                        src={style.imageUrl}
+                        alt={style.name}
+                        className="w-full h-full object-cover hover:scale-105 transition-transform duration-500"
+                      />
+                      <div className="absolute top-3 inset-x-3 flex items-center justify-between">
+                        <span className="px-3 py-1 rounded-lg bg-[#0B0B0D]/85 border border-[#26262E] text-xs font-semibold text-[#F4F4F6]">
+                          {style.category}
+                        </span>
+                        <span className="px-3 py-1 rounded-lg bg-[#0B0B0D]/90 border border-[#D9A05B]/50 text-xs font-mono-tabular font-bold text-[#D9A05B]">
+                          ${style.priceUsd} USD
+                        </span>
                       </div>
                     </div>
 
-                    <a
-                      href={buildBarberFreeChairWhatsAppUrl(chair, selectedWaitingPhone)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => handleUpdateChairStatus(chair.id, 'libre')}
-                      className="w-full py-3 px-4 text-center text-xs font-semibold bg-[#d4af37] text-[#0d0d10] rounded hover:bg-[#e5c349]"
-                    >
-                      Avisar silla libre por WhatsApp + Push
-                    </a>
+                    <div className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                      <div>
+                        <h2 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                          {style.name}
+                        </h2>
+                        <p className="text-xs text-[#A1A1AA] mt-1.5 leading-relaxed">
+                          {style.commercialDescription}
+                        </p>
+                      </div>
+
+                      <div className="pt-4 border-t border-[#26262E] flex items-center justify-between gap-2">
+                        <span className="text-xs font-mono-tabular text-[#A1A1AA] flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-[#D9A05B]" />
+                          {style.durationMinutes} min
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveView('cliente');
+                            window.scrollTo({ top: 240, behavior: 'smooth' });
+                          }}
+                          className="min-h-[40px] px-4 py-2 text-xs font-bold bg-[#16161A] text-[#D9A05B] border border-[#D9A05B]/50 hover:bg-[#D9A05B] hover:text-[#0B0B0D] rounded-xl cursor-pointer transition-colors"
+                        >
+                          Reservar este corte →
+                        </button>
+                      </div>
+                    </div>
                   </article>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* =========================================================
-            VISTA 4: ADMIN + CALENDARIO SEMANAL + CRUD
-           ========================================================= */}
-        {activeView === 'admin' && (
-          <div className="space-y-12">
-            <div className="pb-6 border-b border-[#2a2a35]">
-              <div className="text-xs text-[#d4af37] mb-1">
-                Administración · Calendario Semanal de Carga de Trabajo &amp; CRUD
+                ))}
               </div>
-              <h1 className="font-display text-3xl md:text-4xl font-semibold text-[#f4f4f6]">
-                Calendario Semanal por Día y por Barbero
-              </h1>
-            </div>
+            </section>
 
-            <section className="bg-[#18181d] border border-[#2a2a35] rounded-lg p-6 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#2a2a35]">
+            {/* Línea de Productos Grooming Caballero Lab */}
+            <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#26262E]">
                 <div>
-                  <h2 className="font-display text-2xl font-semibold text-[#f4f4f6]">
-                    Semana del 24 al 30 de Noviembre 2026
+                  <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
+                    CABALLERO LAB · LÍNEA DE GROOMING ARTESANAL
+                  </span>
+                  <h2 className="font-display text-3xl font-bold text-[#F4F4F6] mt-1">
+                    Productos Oficiales &amp; Beneficios Nivel {vipTier.name}
                   </h2>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#0d0d10] border border-[#2a2a35] rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => setCalendarBarberFilter('todos')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded cursor-pointer ${
-                      calendarBarberFilter === 'todos'
-                        ? 'bg-[#d4af37] text-[#0d0d10] font-semibold'
-                        : 'text-[#9ca3af]'
-                    }`}
-                  >
-                    Todos ({appointments.length})
-                  </button>
-                  {chairs.map((c) => {
-                    const count = appointments.filter((a) => a.chairId === c.id).length;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setCalendarBarberFilter(c.id)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded cursor-pointer ${
-                          calendarBarberFilter === c.id
-                            ? 'bg-[#d4af37] text-[#0d0d10] font-semibold'
-                            : 'text-[#9ca3af]'
-                        }`}
-                      >
-                        Silla #0{c.number} {c.nickname} ({count})
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 7-Day Weekly Calendar Matrix */}
-              <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
-                {WEEK_DAYS.map((day) => {
-                  const dayAppointments = appointments
-                    .filter(
-                      (a) =>
-                        a.date === day.date &&
-                        (calendarBarberFilter === 'todos' || a.chairId === calendarBarberFilter)
-                    )
-                    .sort((a, b) => a.time.localeCompare(b.time));
-
-                  const dayMinutes = dayAppointments.reduce(
-                    (acc, a) => acc + a.serviceDuration,
-                    0
-                  );
-
-                  return (
-                    <div
-                      key={day.date}
-                      className="bg-[#0d0d10] border border-[#2a2a35] rounded-lg p-3 flex flex-col justify-between min-h-[240px]"
-                    >
-                      <div>
-                        <div className="pb-2 mb-3 border-b border-[#2a2a35]">
-                          <div className="text-xs font-semibold text-[#f4f4f6]">{day.dayLabel}</div>
-                          <div className="text-[10px] font-mono-tabular text-[#9ca3af]">
-                            {dayAppointments.length} turnos · {dayMinutes} min
-                          </div>
-                        </div>
-
-                        {dayAppointments.length === 0 ? (
-                          <div className="py-8 text-center text-[11px] text-[#9ca3af]/60">
-                            Sin turnos
-                          </div>
-                        ) : (
-                          <div className="space-y-2.5">
-                            {dayAppointments.map((apt) => {
-                              const chairNum =
-                                chairs.find((c) => c.id === apt.chairId)?.number || 1;
-                              return (
-                                <div
-                                  key={apt.id}
-                                  className="p-2.5 bg-[#18181d] border border-[#2a2a35] rounded text-[11px] space-y-1"
-                                >
-                                  <div className="flex items-center justify-between font-mono-tabular text-[#d4af37]">
-                                    <strong>{apt.time} h</strong>
-                                    <span>Silla #0{chairNum}</span>
-                                  </div>
-                                  <div className="font-semibold text-[#f4f4f6] truncate">
-                                    {apt.clientName}
-                                  </div>
-                                  <div className="text-[#9ca3af] truncate">{apt.serviceName}</div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBookingForm((prev) => ({ ...prev, date: day.date }));
-                          setActiveView('cliente');
-                        }}
-                        className="mt-3 w-full py-1.5 text-[10px] font-semibold text-[#9ca3af] hover:text-[#d4af37] bg-[#18181d] border border-[#2a2a35] rounded cursor-pointer"
-                      >
-                        + Agendar {day.shortDay}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            {/* CRUD DE SERVICIOS */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <div className="lg:col-span-5 bg-[#18181d] border border-[#2a2a35] rounded-lg p-6">
-                <h2 className="font-display text-2xl font-semibold text-[#f4f4f6] mb-3">
-                  {editingServiceId ? 'Editar Servicio' : 'Agregar Servicio al Catálogo'}
-                </h2>
-                <form onSubmit={handleServiceFormSubmit} className="space-y-4">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Nombre del Servicio"
-                    value={serviceForm.name}
-                    onChange={(e) => setServiceForm({ ...serviceForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
-                  />
-                  <div className="grid grid-cols-2 gap-3">
-                    <input
-                      type="number"
-                      min="1"
-                      required
-                      value={serviceForm.price}
-                      onChange={(e) => setServiceForm({ ...serviceForm, price: e.target.value })}
-                      className="w-full px-3.5 py-2.5 text-sm font-mono-tabular bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
-                    />
-                    <input
-                      type="number"
-                      min="5"
-                      required
-                      value={serviceForm.duration}
-                      onChange={(e) => setServiceForm({ ...serviceForm, duration: e.target.value })}
-                      className="w-full px-3.5 py-2.5 text-sm font-mono-tabular bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="w-full py-3 px-4 text-xs font-semibold bg-[#d4af37] text-[#0d0d10] rounded cursor-pointer"
-                  >
-                    {editingServiceId ? 'Guardar Cambios' : '+ Guardar en Catálogo'}
-                  </button>
-                </form>
-
-                <form onSubmit={handleAddChair} className="mt-6 pt-6 border-t border-[#2a2a35] space-y-3">
-                  <div className="text-xs font-semibold text-[#f4f4f6]">Añadir Nueva Silla al Plano</div>
-                  <input
-                    type="text"
-                    placeholder="Nombre del Barbero"
-                    value={newBarberName}
-                    onChange={(e) => setNewBarberName(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
-                  />
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 text-xs font-semibold bg-[#0d0d10] border border-[#d4af37] text-[#d4af37] rounded cursor-pointer"
-                  >
-                    + Añadir Estación
-                  </button>
-                </form>
-              </div>
-
-              <div className="lg:col-span-7 bg-[#18181d] border border-[#2a2a35] rounded-lg p-6">
-                <h2 className="font-display text-2xl font-semibold text-[#f4f4f6] mb-4">
-                  Catálogo Activo ({services.length} Servicios)
-                </h2>
-                <div className="space-y-3">
-                  {services.map((srv) => (
-                    <div
-                      key={srv.id}
-                      className="p-4 bg-[#0d0d10] border border-[#2a2a35] rounded-lg flex items-center justify-between gap-4"
-                    >
-                      <div>
-                        <div className="text-sm font-semibold text-[#f4f4f6]">{srv.name}</div>
-                        <div className="text-xs font-mono-tabular text-[#d4af37]">
-                          ${srv.price} USD · {srv.duration} min
-                        </div>
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => startEditService(srv)}
-                          className="px-3 py-1.5 text-xs bg-[#18181d] border border-[#2a2a35] rounded cursor-pointer"
-                        >
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteService(srv.id)}
-                          className="px-3 py-1.5 text-xs bg-[#18181d] border border-[#2a2a35] text-[#ef4444] rounded cursor-pointer"
-                        >
-                          Eliminar
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
-          </div>
-        )}
-
-        {/* =========================================================
-            VISTA 5: TIENDA & SISTEMA DE NIVELES VIP
-           ========================================================= */}
-        {activeView === 'tienda' && (
-          <div className="space-y-10">
-            <div className="bg-[#18181d] border border-[#d4af37]/60 rounded-lg p-7 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#2a2a35]">
-                <div>
-                  <div className="text-xs font-mono-tabular text-[#d4af37] mb-1">
-                    SISTEMA DE NIVELES VIP · CLUB EL PATRÓN
-                  </div>
-                  <h1 className="font-display text-3xl md:text-4xl font-semibold text-[#f4f4f6]">
-                    Tu Nivel Actual: {vipTier.name.toUpperCase()} ({loyaltyPoints} Puntos)
-                  </h1>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-[#9ca3af]">Simular Nivel:</span>
-                  <button
-                    type="button"
-                    onClick={() => setLoyaltyPoints(350)}
-                    className="px-3 py-1.5 text-xs bg-[#0d0d10] border border-[#2a2a35] rounded cursor-pointer"
-                  >
-                    Bronce (350 pts)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLoyaltyPoints(750)}
-                    className="px-3 py-1.5 text-xs bg-[#0d0d10] border border-[#2a2a35] rounded cursor-pointer"
-                  >
-                    Plata (750 pts)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLoyaltyPoints(1350)}
-                    className="px-3 py-1.5 text-xs font-semibold bg-[#d4af37] text-[#0d0d10] rounded cursor-pointer"
-                  >
-                    Activar Nivel ORO (1,350 pts)
-                  </button>
+                <div className="px-4 py-2 rounded-xl bg-[#0B0B0D] border border-[#D9A05B]/40 text-xs font-mono-tabular text-[#D9A05B]">
+                  Tu saldo VIP: <strong>{loyaltyPoints} pts</strong> (
+                  {Math.round(vipTier.discountRate * 100)}% desc. activo)
                 </div>
               </div>
 
@@ -2154,30 +2351,32 @@ export default function App() {
                   return (
                     <article
                       key={prod.id}
-                      className="bg-[#0d0d10] border border-[#2a2a35] rounded-lg p-5 flex flex-col justify-between"
+                      className="bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-6 flex flex-col justify-between gap-5"
                     >
                       <div>
-                        <div className="text-xs font-mono-tabular text-[#9ca3af] mb-2">
+                        <div className="text-xs font-mono-tabular text-[#D9A05B] mb-2">
                           {prod.code} · {prod.presentation}
                         </div>
-                        <h2 className="font-display text-xl font-semibold text-[#f4f4f6] mb-2">
+                        <h3 className="font-display text-xl font-bold text-[#F4F4F6] mb-2">
                           {prod.name}
-                        </h2>
-                        <p className="text-xs text-[#9ca3af] mb-4">{prod.description}</p>
+                        </h3>
+                        <p className="text-xs text-[#A1A1AA] leading-relaxed">
+                          {prod.description}
+                        </p>
                       </div>
-                      <div className="pt-3 border-t border-[#2a2a35] space-y-2.5">
+                      <div className="pt-4 border-t border-[#26262E] space-y-3">
                         <div className="flex items-center justify-between">
-                          <span className="font-mono-tabular text-lg font-bold text-[#f4f4f6]">
+                          <span className="font-mono-tabular text-xl font-bold text-[#F4F4F6]">
                             ${discountedPrice} USD
                           </span>
-                          <span className="text-xs font-mono-tabular text-[#d4af37]">
+                          <span className="text-xs font-mono-tabular text-[#22c55e]">
                             +{Math.round(discountedPrice * POINTS_PER_DOLLAR)} pts
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => addProductToCart(prod.id)}
-                          className="w-full py-2.5 text-xs font-semibold bg-[#d4af37] text-[#0d0d10] rounded cursor-pointer"
+                          className="w-full min-h-[46px] py-2.5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] cursor-pointer transition-colors"
                         >
                           Agregar al Carrito
                         </button>
@@ -2186,287 +2385,1603 @@ export default function App() {
                   );
                 })}
               </div>
+            </section>
+          </div>
+        )}
+
+        {/* =====================================================================
+            VISTA B: MÓDULO DE BARBEROS (REQUIERE LOGIN ROL 'barber' O 'admin')
+           ===================================================================== */}
+        {activeView === 'barbero' &&
+          (activeSession?.role === 'barber' || activeSession?.role === 'admin') && (
+            <div className="space-y-8">
+              {/* Cabecera Operativa de la Estación del Barbero */}
+              <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-[#26262E]">
+                  <div>
+                    <div className="flex items-center gap-2 text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B]">
+                      <UserCheck className="w-4 h-4" />
+                      <span>
+                        VISTA OPERATIVA DE BARBERO · SILLA #0
+                        {activeBarberChair.number}
+                      </span>
+                    </div>
+                    <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#F4F4F6] mt-1">
+                      {activeBarberChair.barberName}
+                    </h1>
+                    <p className="text-xs text-[#A1A1AA] mt-1">
+                      Especialidad: {activeBarberChair.specialty}
+                    </p>
+                  </div>
+
+                  {/* Si el usuario autenticado es Admin, puede inspeccionar cualquier estación */}
+                  {activeSession.role === 'admin' && (
+                    <div className="bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-3.5">
+                      <label
+                        htmlFor="adminChairSwitch"
+                        className="block text-[11px] text-[#A1A1AA] mb-1"
+                      >
+                        Modo Supervisor Admin · Cambiar estación:
+                      </label>
+                      <select
+                        id="adminChairSwitch"
+                        value={adminSelectedBarberChairId}
+                        onChange={(e) =>
+                          setAdminSelectedBarberChairId(e.target.value)
+                        }
+                        className="min-h-[40px] px-3 py-1.5 text-xs font-semibold bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                      >
+                        {chairs.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            Silla #0{c.number} — {c.barberName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {/* 1. CONTROL DE DISPONIBILIDAD EN VIVO (INTERRUPTOR GRANDE Y TÁCTIL) */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-mono-tabular uppercase tracking-wider text-[#A1A1AA]">
+                      1. Control de Disponibilidad en Vivo (Se refleja al instante en el mapa público)
+                    </h2>
+                    <span
+                      className={`text-xs font-bold ${
+                        getStatusMeta(activeBarberChair.status).textClass
+                      }`}
+                    >
+                      Estado actual: {getStatusMeta(activeBarberChair.status).label}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateChairStatus(activeBarberChair.id, 'libre')
+                      }
+                      className={`min-h-[72px] p-5 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center justify-between ${
+                        activeBarberChair.status === 'libre'
+                          ? 'bg-[#22c55e] text-[#0B0B0D] border-[#22c55e] shadow-[0_0_25px_rgba(34,197,94,0.3)] font-bold'
+                          : 'bg-[#0B0B0D] text-[#F4F4F6] border-[#26262E] hover:border-[#22c55e]'
+                      }`}
+                    >
+                      <div>
+                        <div className="text-sm font-bold">
+                          Disponible (Libre)
+                        </div>
+                        <div
+                          className={`text-xs mt-0.5 ${
+                            activeBarberChair.status === 'libre'
+                              ? 'text-[#0B0B0D]/80'
+                              : 'text-[#A1A1AA]'
+                          }`}
+                        >
+                          Silla abierta y alerta Push enviada
+                        </div>
+                      </div>
+                      <span className="w-4 h-4 rounded-full bg-current shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateChairStatus(activeBarberChair.id, 'ocupado')
+                      }
+                      className={`min-h-[72px] p-5 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center justify-between ${
+                        activeBarberChair.status === 'ocupado'
+                          ? 'bg-[#f59e0b] text-[#0B0B0D] border-[#f59e0b] shadow-[0_0_25px_rgba(245,158,11,0.3)] font-bold'
+                          : 'bg-[#0B0B0D] text-[#F4F4F6] border-[#26262E] hover:border-[#f59e0b]'
+                      }`}
+                    >
+                      <div>
+                        <div className="text-sm font-bold">
+                          En Corte (Ocupado)
+                        </div>
+                        <div
+                          className={`text-xs mt-0.5 ${
+                            activeBarberChair.status === 'ocupado'
+                              ? 'text-[#0B0B0D]/80'
+                              : 'text-[#A1A1AA]'
+                          }`}
+                        >
+                          Atendiendo cliente en estación
+                        </div>
+                      </div>
+                      <span className="w-4 h-4 rounded-full bg-current shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateChairStatus(activeBarberChair.id, 'fuera')
+                      }
+                      className={`min-h-[72px] p-5 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center justify-between ${
+                        activeBarberChair.status === 'fuera'
+                          ? 'bg-[#ef4444] text-[#F4F4F6] border-[#ef4444] shadow-[0_0_25px_rgba(239,68,68,0.3)] font-bold'
+                          : 'bg-[#0B0B0D] text-[#F4F4F6] border-[#26262E] hover:border-[#ef4444]'
+                      }`}
+                    >
+                      <div>
+                        <div className="text-sm font-bold">
+                          Descanso / Fuera de Turno
+                        </div>
+                        <div
+                          className={`text-xs mt-0.5 ${
+                            activeBarberChair.status === 'fuera'
+                              ? 'text-[#F4F4F6]/85'
+                              : 'text-[#A1A1AA]'
+                          }`}
+                        >
+                          Pausa temporal de estación
+                        </div>
+                      </div>
+                      <span className="w-4 h-4 rounded-full bg-current shrink-0" />
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              {/* 2. MI CALENDARIO Y ASIGNACIONES DEL DÍA + 3. ACCIONES DE TURNO */}
+              <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#26262E]">
+                  <div>
+                    <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
+                      2. AGENDA PERSONAL FILTRADA · SILLA #0{activeBarberChair.number}
+                    </span>
+                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6] mt-1">
+                      Mis Citas y Asignaciones ({myAssignedAppointments.length})
+                    </h2>
+                  </div>
+                </div>
+
+                {myAssignedAppointments.length === 0 ? (
+                  <div className="p-10 rounded-2xl bg-[#0B0B0D] border border-[#26262E] text-center space-y-2">
+                    <div className="text-sm font-semibold text-[#F4F4F6]">
+                      No tienes citas pendientes asignadas a la Silla #0
+                      {activeBarberChair.number}
+                    </div>
+                    <p className="text-xs text-[#A1A1AA]">
+                      Las reservas que los clientes agenden contigo aparecerán aquí en tiempo real.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    {myAssignedAppointments.map((apt) => {
+                      const execStatus = apt.status || 'pendiente';
+                      return (
+                        <article
+                          key={apt.id}
+                          className={`p-6 rounded-2xl bg-[#0B0B0D] border-2 flex flex-col justify-between gap-5 ${
+                            execStatus === 'completada'
+                              ? 'border-[#22c55e]/60'
+                              : execStatus === 'no_asistio'
+                              ? 'border-[#ef4444]/50 opacity-75'
+                              : 'border-[#26262E]'
+                          }`}
+                        >
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#26262E]">
+                              <span className="text-xs font-mono-tabular font-bold text-[#D9A05B]">
+                                {apt.date} · {apt.time} hrs
+                              </span>
+                              <span
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase ${
+                                  execStatus === 'completada'
+                                    ? 'bg-[#22c55e]/15 text-[#22c55e]'
+                                    : execStatus === 'no_asistio'
+                                    ? 'bg-[#ef4444]/15 text-[#ef4444]'
+                                    : 'bg-[#D9A05B]/15 text-[#D9A05B]'
+                                }`}
+                              >
+                                {execStatus === 'completada'
+                                  ? 'Completada'
+                                  : execStatus === 'no_asistio'
+                                  ? 'No asistió'
+                                  : 'Pendiente'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-start justify-between gap-4">
+                              <div>
+                                <h3 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                                  {apt.clientName}
+                                </h3>
+                                <p className="text-xs text-[#D9A05B] font-semibold mt-0.5">
+                                  {apt.serviceName}
+                                </p>
+                                <p className="text-xs font-mono-tabular text-[#A1A1AA] mt-1">
+                                  ${apt.servicePrice} USD · {apt.serviceDuration} min
+                                </p>
+                              </div>
+
+                              {apt.tryOnImageUrl && (
+                                <div className="text-center shrink-0">
+                                  <img
+                                    src={apt.tryOnImageUrl}
+                                    alt="Referencia IA del cliente"
+                                    className="w-16 h-20 rounded-xl object-cover border-2 border-[#D9A05B]"
+                                  />
+                                  <span className="block text-[10px] font-mono-tabular text-[#D9A05B] mt-1">
+                                    Corte IA
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* 3. ACCIONES DE TURNO */}
+                          <div className="pt-4 border-t border-[#26262E] space-y-2.5">
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateAppointmentStatus(
+                                    apt.id,
+                                    'completada'
+                                  )
+                                }
+                                className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                                  execStatus === 'completada'
+                                    ? 'bg-[#22c55e] text-[#0B0B0D]'
+                                    : 'bg-[#16161A] text-[#22c55e] border border-[#22c55e]/50 hover:bg-[#22c55e] hover:text-[#0B0B0D]'
+                                }`}
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>Completada</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateAppointmentStatus(
+                                    apt.id,
+                                    'no_asistio'
+                                  )
+                                }
+                                className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                                  execStatus === 'no_asistio'
+                                    ? 'bg-[#ef4444] text-[#F4F4F6]'
+                                    : 'bg-[#16161A] text-[#ef4444] border border-[#ef4444]/50 hover:bg-[#ef4444] hover:text-[#F4F4F6]'
+                                }`}
+                              >
+                                <XCircle className="w-4 h-4" />
+                                <span>No asistió</span>
+                              </button>
+                            </div>
+
+                            <a
+                              href={buildAppointmentWhatsAppUrl(apt)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                            >
+                              <MessageSquare className="w-4 h-4" />
+                              <span>Enviar Recordatorio Pre-Turno WhatsApp</span>
+                            </a>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+        {/* =====================================================================
+            VISTA C: MÓDULO ADMIN & CONFIGURACIÓN GENERAL (REQUIERE LOGIN ROL 'admin')
+           ===================================================================== */}
+        {activeView === 'admin' && activeSession?.role === 'admin' && (
+          <div className="space-y-8">
+            {/* Cabecera del Panel Admin + Sub-navegación de los 4 Módulos */}
+            <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-[#26262E]">
+                <div>
+                  <div className="flex items-center gap-2 text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B]">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>
+                      PANEL DE CONTROL INTEGRAL · SESIÓN: {activeSession.username}
+                    </span>
+                  </div>
+                  <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#F4F4F6] mt-1">
+                    Administración &amp; Configuración General
+                  </h1>
+                </div>
+
+                {/* Resumen Ejecutivo Rápido */}
+                <div className="grid grid-cols-3 gap-3 shrink-0">
+                  <div className="px-4 py-2.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
+                    <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                      USUARIOS RBAC
+                    </div>
+                    <div className="font-mono-tabular text-lg font-bold text-[#F4F4F6]">
+                      {staffUsers.length}
+                    </div>
+                  </div>
+                  <div className="px-4 py-2.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
+                    <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                      RESERVAS
+                    </div>
+                    <div className="font-mono-tabular text-lg font-bold text-[#D9A05B]">
+                      {appointments.length}
+                    </div>
+                  </div>
+                  <div className="px-4 py-2.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
+                    <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                      INGRESOS
+                    </div>
+                    <div className="font-mono-tabular text-lg font-bold text-[#22c55e]">
+                      ${totalRevenueUsd}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Pestañas de los 5 Sub-módulos de Admin */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setAdminSubTab('usuarios')}
+                  className={`min-h-[54px] p-4 rounded-2xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
+                    adminSubTab === 'usuarios'
+                      ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B] font-bold shadow-lg'
+                      : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E] hover:text-[#F4F4F6]'
+                  }`}
+                >
+                  <Users className="w-5 h-5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">
+                      1. Usuarios y Roles (CRUD)
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      Accesos de Admin y Barberos
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAdminSubTab('mapa')}
+                  className={`min-h-[54px] p-4 rounded-2xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
+                    adminSubTab === 'mapa'
+                      ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B] font-bold shadow-lg'
+                      : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E] hover:text-[#F4F4F6]'
+                  }`}
+                >
+                  <MapPin className="w-5 h-5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">
+                      2. Configuración del Mapa
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      Editor Drag &amp; Drop de sillas
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAdminSubTab('catalogo_horarios')}
+                  className={`min-h-[54px] p-4 rounded-2xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
+                    adminSubTab === 'catalogo_horarios'
+                      ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B] font-bold shadow-lg'
+                      : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E] hover:text-[#F4F4F6]'
+                  }`}
+                >
+                  <Scissors className="w-5 h-5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">
+                      3. Catálogo y Horarios
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      Servicios, precios y apertura
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAdminSubTab('agenda_global')}
+                  className={`min-h-[54px] p-4 rounded-2xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
+                    adminSubTab === 'agenda_global'
+                      ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B] font-bold shadow-lg'
+                      : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E] hover:text-[#F4F4F6]'
+                  }`}
+                >
+                  <TrendingUp className="w-5 h-5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">
+                      4. Agenda Global &amp; Métricas
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      Semana completa y monetización
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAdminSubTab('fiscal_scranton')}
+                  className={`min-h-[54px] p-4 rounded-2xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
+                    adminSubTab === 'fiscal_scranton'
+                      ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B] font-bold shadow-lg'
+                      : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E] hover:text-[#F4F4F6]'
+                  }`}
+                >
+                  <FileText className="w-5 h-5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">
+                      5. Fiscal Scranton 1099 &amp; PDF
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      Impuestos PA/Berkheimer y Contrato
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </section>
+
+            {/* =================================================================
+                SUB-MÓDULO 1: GESTIÓN DE USUARIOS Y ROLES (CRUD COMPLETO RBAC)
+               ================================================================= */}
+            {adminSubTab === 'usuarios' && (
+              <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                {/* Formulario Crear / Editar Usuario */}
+                <div className="lg:col-span-5 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
+                  <div className="flex items-center justify-between pb-4 border-b border-[#26262E]">
+                    <div className="flex items-center gap-2.5">
+                      <UserPlus className="w-5 h-5 text-[#D9A05B]" />
+                      <h2 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                        {editingUserId ? 'Editar Usuario' : 'Crear Nuevo Usuario'}
+                      </h2>
+                    </div>
+                    {editingUserId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingUserId(null);
+                          setUserForm({
+                            fullName: '',
+                            username: '',
+                            password: '',
+                            role: 'barber',
+                            assignedChairId: chairs[0]?.id || 'chair-1',
+                          });
+                        }}
+                        className="text-xs text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
+                      >
+                        Cancelar edición
+                      </button>
+                    )}
+                  </div>
+
+                  {userCrudFeedback && (
+                    <div
+                      role="alert"
+                      className={`p-3.5 rounded-xl text-xs border ${
+                        userCrudFeedback.type === 'success'
+                          ? 'bg-[#22c55e]/10 border-[#22c55e]/40 text-[#22c55e]'
+                          : 'bg-[#ef4444]/10 border-[#ef4444]/40 text-[#fca5a5]'
+                      }`}
+                    >
+                      {userCrudFeedback.message}
+                    </div>
+                  )}
+
+                  <form onSubmit={handleUserFormSubmit} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                        Nombre Completo
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Ej. Starlin Almonte"
+                        value={userForm.fullName}
+                        onChange={(e) =>
+                          setUserForm({ ...userForm, fullName: e.target.value })
+                        }
+                        className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                        Nombre de Usuario (username)
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Ej. starlin_barber"
+                        value={userForm.username}
+                        onChange={(e) =>
+                          setUserForm({ ...userForm, username: e.target.value })
+                        }
+                        className="w-full min-h-[46px] px-4 py-2.5 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                        Contraseña
+                      </label>
+                      <input
+                        type="password"
+                        required={!editingUserId}
+                        placeholder="••••••••"
+                        value={userForm.password}
+                        onChange={(e) =>
+                          setUserForm({ ...userForm, password: e.target.value })
+                        }
+                        className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                          Rol del Sistema
+                        </label>
+                        <select
+                          value={userForm.role}
+                          onChange={(e) =>
+                            setUserForm({
+                              ...userForm,
+                              role: e.target.value as UserRole,
+                            })
+                          }
+                          className="w-full min-h-[46px] px-3.5 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                        >
+                          <option value="barber">Barbero</option>
+                          <option value="admin">Administrador</option>
+                        </select>
+                      </div>
+
+                      {userForm.role === 'barber' && (
+                        <div>
+                          <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                            Silla Asignada
+                          </label>
+                          <select
+                            value={userForm.assignedChairId}
+                            onChange={(e) =>
+                              setUserForm({
+                                ...userForm,
+                                assignedChairId: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[46px] px-3.5 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                          >
+                            {chairs.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                Silla #0{c.number} ({c.nickname})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full min-h-[50px] py-3 px-5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] cursor-pointer transition-colors shadow-lg"
+                    >
+                      {editingUserId
+                        ? 'Guardar Cambios de Usuario'
+                        : '+ Registrar Usuario en Sistema'}
+                    </button>
+                  </form>
+                </div>
+
+                {/* Tabla Interactiva de Usuarios Registrados */}
+                <div className="lg:col-span-7 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
+                  <div className="flex items-center justify-between pb-4 border-b border-[#26262E]">
+                    <div>
+                      <h2 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                        Directorio de Usuarios ({staffUsers.length})
+                      </h2>
+                      <p className="text-xs text-[#A1A1AA] mt-0.5">
+                        El usuario administrador principal cuenta con protección contra eliminación y desactivación.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#26262E] text-[11px] font-mono-tabular uppercase text-[#A1A1AA]">
+                          <th className="py-3 px-3">Usuario / Nombre</th>
+                          <th className="py-3 px-3">Contraseña</th>
+                          <th className="py-3 px-3">Rol &amp; Silla</th>
+                          <th className="py-3 px-3">Estado</th>
+                          <th className="py-3 px-3 text-right">Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#26262E] text-xs">
+                        {staffUsers.map((u) => {
+                          const isMaster =
+                            u.username.toLowerCase() ===
+                            MASTER_ADMIN_USERNAME.toLowerCase();
+                          const isRevealed = revealedPasswordIds.includes(u.id);
+                          const assignedChair = chairs.find(
+                            (c) => c.id === u.assignedChairId
+                          );
+
+                          return (
+                            <tr
+                              key={u.id}
+                              className="hover:bg-[#0B0B0D]/60 transition-colors"
+                            >
+                              <td className="py-3.5 px-3">
+                                <div className="font-bold text-[#F4F4F6]">
+                                  {u.fullName}
+                                </div>
+                                <div className="font-mono-tabular text-[11px] text-[#D9A05B]">
+                                  @{u.username}
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-3 font-mono-tabular">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[#A1A1AA]">
+                                    {isRevealed ? u.password : '••••••'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRevealedPasswordIds((prev) =>
+                                        prev.includes(u.id)
+                                          ? prev.filter((id) => id !== u.id)
+                                          : [...prev, u.id]
+                                      )
+                                    }
+                                    className="text-[#A1A1AA] hover:text-[#D9A05B] cursor-pointer"
+                                    title="Mostrar/ocultar contraseña"
+                                  >
+                                    {isRevealed ? (
+                                      <EyeOff className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Eye className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-3">
+                                <span
+                                  className={`inline-block px-2.5 py-0.5 rounded-md text-[10px] font-mono-tabular uppercase font-bold ${
+                                    u.role === 'admin'
+                                      ? 'bg-[#D9A05B]/20 text-[#D9A05B] border border-[#D9A05B]/40'
+                                      : 'bg-[#26262E] text-[#F4F4F6]'
+                                  }`}
+                                >
+                                  {u.role === 'admin'
+                                    ? 'Administrador'
+                                    : 'Barbero'}
+                                </span>
+                                {u.role === 'barber' && assignedChair && (
+                                  <div className="text-[11px] text-[#A1A1AA] mt-1">
+                                    Silla #0{assignedChair.number}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-3">
+                                <button
+                                  type="button"
+                                  disabled={isMaster}
+                                  onClick={() => handleToggleUserActive(u)}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer disabled:cursor-not-allowed ${
+                                    u.active
+                                      ? 'bg-[#22c55e]/15 text-[#22c55e]'
+                                      : 'bg-[#ef4444]/15 text-[#ef4444]'
+                                  }`}
+                                >
+                                  {u.active ? 'Activo' : 'Inactivo'}
+                                </button>
+                              </td>
+
+                              <td className="py-3.5 px-3 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditUser(u)}
+                                    className="p-2 rounded-lg bg-[#0B0B0D] border border-[#26262E] hover:border-[#D9A05B] text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
+                                    title="Editar usuario"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isMaster}
+                                    onClick={() => handleDeleteUser(u)}
+                                    className="p-2 rounded-lg bg-[#0B0B0D] border border-[#26262E] hover:border-[#ef4444] text-[#A1A1AA] hover:text-[#ef4444] cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                    title={
+                                      isMaster
+                                        ? 'Protegido: no se puede eliminar'
+                                        : 'Eliminar usuario'
+                                    }
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* =================================================================
+                SUB-MÓDULO 2: CONFIGURACIÓN DEL MAPA DE LA BARBERÍA (DRAG & DROP)
+               ================================================================= */}
+            {adminSubTab === 'mapa' && (
+              <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                <div className="lg:col-span-8 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#26262E]">
+                    <div>
+                      <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
+                        EDITOR INTERACTIVO DRAG &amp; DROP
+                      </span>
+                      <h2 className="font-display text-2xl font-bold text-[#F4F4F6] mt-1">
+                        Distribución de Sillas en el Plano
+                      </h2>
+                      <p className="text-xs text-[#A1A1AA]">
+                        Arrastra cualquier estación para reubicarla. Los cambios se guardan en tiempo real para la vista de clientes.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleResetFloorPlan}
+                      className="min-h-[42px] px-4 py-2 text-xs font-semibold bg-[#0B0B0D] text-[#A1A1AA] hover:text-[#F4F4F6] border border-[#26262E] hover:border-[#D9A05B] rounded-xl flex items-center gap-2 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-[#D9A05B]" />
+                      <span>Reiniciar Plano Original</span>
+                    </button>
+                  </div>
+
+                  <div
+                    ref={adminFloorPlanRef}
+                    onPointerMove={handleAdminFloorPointerMove}
+                    onPointerUp={handleAdminFloorPointerUp}
+                    className="barber-floor-canvas bg-[#0B0B0D] border-2 border-dashed border-[#D9A05B]/50 rounded-2xl"
+                    style={{
+                      backgroundImage:
+                        'linear-gradient(to right, rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.04) 1px, transparent 1px)',
+                      backgroundSize: '36px 36px',
+                    }}
+                  >
+                    {chairs.map((chair) => {
+                      const meta = getStatusMeta(chair.status);
+                      return (
+                        <div
+                          key={chair.id}
+                          onPointerDown={(e) =>
+                            handleAdminChairPointerDown(e, chair.id)
+                          }
+                          style={{
+                            left: `${chair.x}%`,
+                            top: `${chair.y}%`,
+                          }}
+                          className={`barber-chair-node p-3 rounded-2xl bg-[#16161A] border-2 ${meta.borderClass} cursor-grab active:cursor-grabbing ring-2 ring-[#D9A05B]/40`}
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-mono-tabular mb-1">
+                            <span className="font-bold text-[#F4F4F6]">
+                              SILLA #0{chair.number}
+                            </span>
+                            <span className="text-[#D9A05B]">
+                              ({chair.x}%, {chair.y}%)
+                            </span>
+                          </div>
+                          <div className="text-xs font-bold text-[#F4F4F6] truncate">
+                            {chair.barberName}
+                          </div>
+                          <div className="text-[10px] text-[#A1A1AA] truncate">
+                            Arrastra para mover
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-4 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
+                  <h3 className="font-display text-2xl font-bold text-[#F4F4F6] pb-3 border-b border-[#26262E]">
+                    Añadir Nueva Estación
+                  </h3>
+                  <form onSubmit={handleAddChair} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                        Nombre del Barbero / Estación
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Ej. Brayan Almonte"
+                        value={newBarberName}
+                        onChange={(e) => setNewBarberName(e.target.value)}
+                        className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                        Especialidad Técnica
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newBarberSpecialty}
+                        onChange={(e) => setNewBarberSpecialty(e.target.value)}
+                        className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full min-h-[48px] py-3 px-4 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] cursor-pointer flex items-center justify-center gap-2"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Añadir Silla al Plano</span>
+                    </button>
+                  </form>
+                </div>
+              </section>
+            )}
+
+            {/* =================================================================
+                SUB-MÓDULO 3: GESTIÓN DE CATÁLOGO Y HORARIOS SEMANALES
+               ================================================================= */}
+            {adminSubTab === 'catalogo_horarios' && (
+              <div className="space-y-8">
+                {/* Configuración de Días Laborables y Horarios de Apertura/Cierre */}
+                <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+                  <div className="pb-4 border-b border-[#26262E]">
+                    <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
+                      JORNADA OPERATIVA SEMANAL
+                    </span>
+                    <h2 className="font-display text-2xl font-bold text-[#F4F4F6] mt-1">
+                      Días Laborables y Horarios de Apertura / Cierre
+                    </h2>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                    <div className="lg:col-span-6 space-y-2">
+                      <span className="block text-xs font-semibold text-[#F4F4F6]">
+                        Días Abiertos al Público
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {WEEK_DAYS.map((d) => {
+                          const isOpen = workSchedule.openDays.includes(d.code);
+                          return (
+                            <button
+                              key={d.code}
+                              type="button"
+                              onClick={() =>
+                                setWorkSchedule((prev) => ({
+                                  ...prev,
+                                  openDays: isOpen
+                                    ? prev.openDays.filter((c) => c !== d.code)
+                                    : [...prev.openDays, d.code],
+                                }))
+                              }
+                              className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                                isOpen
+                                  ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B]'
+                                  : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E]'
+                              }`}
+                            >
+                              {d.code}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                          Hora Apertura
+                        </label>
+                        <input
+                          type="time"
+                          value={workSchedule.openingTime}
+                          onChange={(e) =>
+                            setWorkSchedule({
+                              ...workSchedule,
+                              openingTime: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[46px] px-3.5 py-2 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                          Hora Cierre
+                        </label>
+                        <input
+                          type="time"
+                          value={workSchedule.closingTime}
+                          onChange={(e) =>
+                            setWorkSchedule({
+                              ...workSchedule,
+                              closingTime: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[46px] px-3.5 py-2 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                          Intervalo de Turnos
+                        </label>
+                        <select
+                          value={workSchedule.slotIntervalMinutes}
+                          onChange={(e) =>
+                            setWorkSchedule({
+                              ...workSchedule,
+                              slotIntervalMinutes: Number(e.target.value),
+                            })
+                          }
+                          className="w-full min-h-[46px] px-3.5 py-2 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                        >
+                          <option value={30}>Cada 30 min</option>
+                          <option value={60}>Cada 60 min</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* CRUD de Servicios y Precios */}
+                <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                  <div className="lg:col-span-5 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-4">
+                    <h3 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                      {editingServiceId
+                        ? 'Editar Servicio'
+                        : 'Agregar Servicio al Catálogo'}
+                    </h3>
+                    <form onSubmit={handleServiceFormSubmit} className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                          Nombre del Servicio
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Ej. Skin Fade + Barba"
+                          value={serviceForm.name}
+                          onChange={(e) =>
+                            setServiceForm({ ...serviceForm, name: e.target.value })
+                          }
+                          className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-3.5">
+                        <div>
+                          <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                            Precio ($ USD)
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            required
+                            value={serviceForm.price}
+                            onChange={(e) =>
+                              setServiceForm({
+                                ...serviceForm,
+                                price: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[46px] px-4 py-2.5 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                            Duración (min)
+                          </label>
+                          <input
+                            type="number"
+                            min="5"
+                            required
+                            value={serviceForm.duration}
+                            onChange={(e) =>
+                              setServiceForm({
+                                ...serviceForm,
+                                duration: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[46px] px-4 py-2.5 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                          Descripción
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Detalle comercial del servicio"
+                          value={serviceForm.description}
+                          onChange={(e) =>
+                            setServiceForm({
+                              ...serviceForm,
+                              description: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="w-full min-h-[48px] py-3 px-4 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] cursor-pointer"
+                      >
+                        {editingServiceId
+                          ? 'Guardar Cambios'
+                          : '+ Guardar en Catálogo'}
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="lg:col-span-7 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-4">
+                    <h3 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                      Catálogo Activo ({services.length} Servicios)
+                    </h3>
+                    <div className="space-y-3">
+                      {services.map((srv) => (
+                        <div
+                          key={srv.id}
+                          className="p-4 bg-[#0B0B0D] border border-[#26262E] rounded-2xl flex items-center justify-between gap-4"
+                        >
+                          <div>
+                            <div className="text-sm font-bold text-[#F4F4F6]">
+                              {srv.name}
+                            </div>
+                            <div className="text-xs font-mono-tabular text-[#D9A05B] mt-0.5">
+                              ${srv.price} USD · {srv.duration} min
+                            </div>
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => startEditService(srv)}
+                              className="px-3.5 py-2 text-xs font-semibold bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] rounded-xl cursor-pointer"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteService(srv.id)}
+                              className="px-3.5 py-2 text-xs font-semibold bg-[#16161A] border border-[#26262E] hover:border-[#ef4444] text-[#ef4444] rounded-xl cursor-pointer"
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* =================================================================
+                SUB-MÓDULO 4: VISTA GLOBAL DE AGENDA & MONETIZACIÓN
+               ================================================================= */}
+            {adminSubTab === 'agenda_global' && (
+              <div className="space-y-8">
+                {/* Tarjetas de Monetización y Rendimiento */}
+                <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                  <div className="p-6 rounded-3xl bg-[#16161A] border border-[#26262E] space-y-1">
+                    <div className="text-xs font-mono-tabular text-[#A1A1AA] flex items-center justify-between">
+                      <span>INGRESOS POR RESERVAS</span>
+                      <DollarSign className="w-4 h-4 text-[#22c55e]" />
+                    </div>
+                    <div className="font-mono-tabular text-3xl font-bold text-[#22c55e]">
+                      ${totalRevenueUsd} USD
+                    </div>
+                    <div className="text-[11px] text-[#A1A1AA]">
+                      {appointments.length} turnos registrados en agenda
+                    </div>
+                  </div>
+
+                  <div className="p-6 rounded-3xl bg-[#16161A] border border-[#26262E] space-y-1">
+                    <div className="text-xs font-mono-tabular text-[#A1A1AA] flex items-center justify-between">
+                      <span>CONVERSIÓN PRUEBA IA</span>
+                      <Sparkles className="w-4 h-4 text-[#D9A05B]" />
+                    </div>
+                    <div className="font-mono-tabular text-3xl font-bold text-[#D9A05B]">
+                      38.4%
+                    </div>
+                    <div className="text-[11px] text-[#A1A1AA]">
+                      Clientes que reservan tras usar Try-On
+                    </div>
+                  </div>
+
+                  <div className="p-6 rounded-3xl bg-[#16161A] border border-[#26262E] space-y-1">
+                    <div className="text-xs font-mono-tabular text-[#A1A1AA] flex items-center justify-between">
+                      <span>IMPRESIONES PATROCINADAS</span>
+                      <TrendingUp className="w-4 h-4 text-[#D9A05B]" />
+                    </div>
+                    <div className="font-mono-tabular text-3xl font-bold text-[#F4F4F6]">
+                      14,820
+                    </div>
+                    <div className="text-[11px] text-[#A1A1AA]">
+                      Vitrina Caballero Lab &amp; Combos VIP
+                    </div>
+                  </div>
+
+                  <div className="p-6 rounded-3xl bg-[#16161A] border border-[#26262E] space-y-1">
+                    <div className="text-xs font-mono-tabular text-[#A1A1AA] flex items-center justify-between">
+                      <span>RETORNO PUBLICITARIO (ROAS)</span>
+                      <Crown className="w-4 h-4 text-[#D9A05B]" />
+                    </div>
+                    <div className="font-mono-tabular text-3xl font-bold text-[#22c55e]">
+                      4.6x
+                    </div>
+                    <div className="text-[11px] text-[#A1A1AA]">
+                      Campaña local Santo Domingo / Punta Cana
+                    </div>
+                  </div>
+                </section>
+
+                {/* Matriz Semanal Global por Día y por Barbero */}
+                <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#26262E]">
+                    <div>
+                      <h2 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                        Calendario Semanal Global (24 al 30 de Noviembre)
+                      </h2>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-[#0B0B0D] border border-[#26262E] rounded-2xl">
+                      <button
+                        type="button"
+                        onClick={() => setCalendarBarberFilter('todos')}
+                        className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl cursor-pointer ${
+                          calendarBarberFilter === 'todos'
+                            ? 'bg-[#D9A05B] text-[#0B0B0D]'
+                            : 'text-[#A1A1AA]'
+                        }`}
+                      >
+                        Todos ({appointments.length})
+                      </button>
+                      {chairs.map((c) => {
+                        const count = appointments.filter(
+                          (a) => a.chairId === c.id
+                        ).length;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setCalendarBarberFilter(c.id)}
+                            className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl cursor-pointer ${
+                              calendarBarberFilter === c.id
+                                ? 'bg-[#D9A05B] text-[#0B0B0D]'
+                                : 'text-[#A1A1AA]'
+                            }`}
+                          >
+                            Silla #0{c.number} {c.nickname} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
+                    {WEEK_DAYS.map((day) => {
+                      const dayAppointments = appointments
+                        .filter(
+                          (a) =>
+                            a.date === day.date &&
+                            (calendarBarberFilter === 'todos' ||
+                              a.chairId === calendarBarberFilter)
+                        )
+                        .sort((a, b) => a.time.localeCompare(b.time));
+
+                      const dayMinutes = dayAppointments.reduce(
+                        (acc, a) => acc + a.serviceDuration,
+                        0
+                      );
+
+                      return (
+                        <div
+                          key={day.date}
+                          className="bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-3.5 flex flex-col justify-between min-h-[230px]"
+                        >
+                          <div>
+                            <div className="pb-2 mb-3 border-b border-[#26262E]">
+                              <div className="text-xs font-bold text-[#F4F4F6]">
+                                {day.dayLabel}
+                              </div>
+                              <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                                {dayAppointments.length} turnos · {dayMinutes} min
+                              </div>
+                            </div>
+
+                            {dayAppointments.length === 0 ? (
+                              <div className="py-8 text-center text-[11px] text-[#A1A1AA]/60">
+                                Sin turnos
+                              </div>
+                            ) : (
+                              <div className="space-y-2.5">
+                                {dayAppointments.map((apt) => {
+                                  const chairNum =
+                                    chairs.find((c) => c.id === apt.chairId)
+                                      ?.number || 1;
+                                  return (
+                                    <div
+                                      key={apt.id}
+                                      className="p-2.5 bg-[#16161A] border border-[#26262E] rounded-xl text-[11px] space-y-1"
+                                    >
+                                      <div className="flex items-center justify-between font-mono-tabular text-[#D9A05B]">
+                                        <strong>{apt.time} h</strong>
+                                        <span>Silla #0{chairNum}</span>
+                                      </div>
+                                      <div className="font-bold text-[#F4F4F6] truncate">
+                                        {apt.clientName}
+                                      </div>
+                                      <div className="text-[#A1A1AA] truncate">
+                                        {apt.serviceName}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* =================================================================
+                SUB-MÓDULO 5: REPORTES FISCALES SCRANTON, PA (MODELO 1099) & CONTRATO BOOTH RENTAL PDF
+               ================================================================= */}
+            {adminSubTab === 'fiscal_scranton' && (
+              <ScrantonFiscalModule chairs={chairs} />
+            )}
+          </div>
+        )}
+
+        {/* MODAL DE INICIO DE SESIÓN RBAC PARA EQUIPO (SIN EXPONER CREDENCIALES) */}
+        <StaffLoginModal
+          isOpen={loginModalOpen}
+          onClose={() => setLoginModalOpen(false)}
+          onAuthenticate={handleAuthenticateStaff}
+        />
+
+        {/* MODAL DE HISTORIAL DE NOTIFICACIONES WEB PUSH */}
+        {pushHistoryModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
+            <div className="w-full max-w-lg bg-[#16161A] border border-[#22c55e] rounded-2xl p-6 space-y-5">
+              <div className="flex items-center justify-between pb-4 border-b border-[#26262E]">
+                <div>
+                  <div className="text-xs font-mono-tabular text-[#22c55e]">
+                    ALERTAS DE SILLAS LIBERADAS
+                  </div>
+                  <h2 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                    Notificaciones Recientes
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPushHistoryModalOpen(false)}
+                  className="w-8 h-8 rounded-lg border border-[#26262E] text-[#A1A1AA] cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="space-y-2.5 max-h-60 overflow-y-auto">
+                {pushAlertHistory.length === 0 ? (
+                  <p className="text-xs text-[#A1A1AA] py-6 text-center">
+                    No hay alertas registradas en esta sesión.
+                  </p>
+                ) : (
+                  pushAlertHistory.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-3.5 bg-[#0B0B0D] border border-[#26262E] rounded-xl space-y-1 text-xs"
+                    >
+                      <div className="flex justify-between font-mono-tabular text-[#22c55e]">
+                        <strong>{item.title}</strong>
+                        <span>{item.timestamp}</span>
+                      </div>
+                      <p className="text-[#A1A1AA]">{item.body}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPushHistoryModalOpen(false)}
+                  className="px-4 py-2 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
             </div>
           </div>
         )}
 
-      {/* MODAL DE HISTORIAL DE NOTIFICACIONES WEB PUSH */}
-      {pushHistoryModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
-          <div className="w-full max-w-lg bg-[#18181d] border border-[#22c55e] rounded-xl p-6 space-y-5">
-            <div className="flex items-center justify-between pb-4 border-b border-[#2a2a35]">
-              <div>
-                <div className="text-xs font-mono-tabular text-[#22c55e]">
-                  REGISTRO DE EVENTOS WEB PUSH API (OCUPADO → LIBRE)
-                </div>
-                <h2 className="font-display text-2xl font-semibold text-[#f4f4f6]">
-                  Notificaciones de Sillas Liberadas
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPushHistoryModalOpen(false)}
-                className="w-8 h-8 rounded border border-[#2a2a35] text-[#9ca3af] cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-2.5 max-h-60 overflow-y-auto">
-              {pushAlertHistory.length === 0 ? (
-                <p className="text-xs text-[#9ca3af] py-6 text-center">
-                  Aún no se han disparado alertas Push en esta sesión. Haz clic en "Probar Push Ahora" para simular la liberación de una silla.
-                </p>
-              ) : (
-                pushAlertHistory.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-3.5 bg-[#0d0d10] border border-[#2a2a35] rounded-lg space-y-1 text-xs"
-                  >
-                    <div className="flex justify-between font-mono-tabular text-[#22c55e]">
-                      <strong>{item.title}</strong>
-                      <span>{item.timestamp}</span>
-                    </div>
-                    <p className="text-[#9ca3af]">{item.body}</p>
-                    <div className="text-[10px] font-mono-tabular text-[#d4af37]">
-                      Canal: {item.deliveredVia}
-                    </div>
+        {/* CARRITO DE COMPRAS DRAWER */}
+        {cartDrawerOpen && (
+          <div className="fixed inset-0 z-50 flex justify-end">
+            <div
+              onClick={() => setCartDrawerOpen(false)}
+              className="fixed inset-0 bg-black/75 backdrop-blur-xs"
+              aria-hidden="true"
+            />
+            <aside className="relative z-10 w-full max-w-md bg-[#16161A] border-l border-[#26262E] h-full flex flex-col justify-between">
+              <div className="p-6 border-b border-[#26262E] flex items-center justify-between">
+                <div>
+                  <h2 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                    Carrito VIP ({cartItemsCount})
+                  </h2>
+                  <div className="text-xs font-mono-tabular text-[#D9A05B]">
+                    Estatus: Nivel {vipTier.name.toUpperCase()} ({loyaltyPoints}{' '}
+                    pts)
                   </div>
-                ))
-              )}
-            </div>
-
-            <div className="flex justify-between items-center pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPushHistoryModalOpen(false);
-                  handleSimulateOccupiedToFreePush();
-                }}
-                className="px-4 py-2 text-xs font-semibold bg-[#22c55e] text-[#0d0d10] rounded cursor-pointer"
-              >
-                Disparar Notificación Push de Prueba
-              </button>
-              <button
-                type="button"
-                onClick={() => setPushHistoryModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold bg-[#d4af37] text-[#0d0d10] rounded cursor-pointer"
-              >
-                Cerrar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* CART DRAWER */}
-      {cartDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          <div
-            onClick={() => setCartDrawerOpen(false)}
-            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
-            aria-hidden="true"
-          />
-          <aside className="relative z-10 w-full max-w-md bg-[#18181d] border-l border-[#2a2a35] h-full flex flex-col justify-between">
-            <div className="p-6 border-b border-[#2a2a35] flex items-center justify-between">
-              <div>
-                <h2 className="font-display text-2xl font-semibold text-[#f4f4f6]">
-                  Carrito VIP ({cartItemsCount})
-                </h2>
-                <div className="text-xs font-mono-tabular text-[#d4af37]">
-                  Estatus: Nivel {vipTier.name.toUpperCase()} ({loyaltyPoints} pts)
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setCartDrawerOpen(false)}
+                  className="w-9 h-9 rounded-xl border border-[#26262E] text-[#A1A1AA] cursor-pointer"
+                >
+                  ✕
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setCartDrawerOpen(false)}
-                className="w-9 h-9 rounded border border-[#2a2a35] text-[#9ca3af] cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
 
-            <div className="flex-1 overflow-y-auto p-6">
-              {checkoutStep === 'cart' ? (
-                <div className="space-y-4">
-                  {detailedCart.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-4 bg-[#0d0d10] border border-[#2a2a35] rounded-lg space-y-2"
-                    >
-                      <div className="flex justify-between">
-                        <div className="font-display text-lg font-semibold text-[#f4f4f6]">
-                          {item.name}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCart((prev) => prev.filter((i) => i.productId !== item.id))
-                          }
-                          className="text-xs text-[#9ca3af] cursor-pointer"
-                        >
-                          Quitar
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-between pt-2 border-t border-[#2a2a35]">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => changeCartQty(item.id, -1)}
-                            className="w-7 h-7 rounded bg-[#18181d] border border-[#2a2a35] cursor-pointer"
-                          >
-                            −
-                          </button>
-                          <span className="w-6 text-center font-mono-tabular text-xs">
-                            {item.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => changeCartQty(item.id, 1)}
-                            className="w-7 h-7 rounded bg-[#18181d] border border-[#2a2a35] cursor-pointer"
-                          >
-                            +
-                          </button>
-                        </div>
-                        <span className="font-mono-tabular text-sm font-semibold text-[#d4af37]">
-                          ${item.lineTotal.toFixed(2)} USD
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <form id="storeCheckoutForm" onSubmit={handleStoreCheckout} className="space-y-4">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Nombre Completo"
-                    value={shippingData.name}
-                    onChange={(e) => setShippingData({ ...shippingData, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
-                  />
-                  <input
-                    type="text"
-                    required
-                    placeholder="Dirección de Entrega"
-                    value={shippingData.address}
-                    onChange={(e) => setShippingData({ ...shippingData, address: e.target.value })}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#0d0d10] border border-[#2a2a35] rounded text-[#f4f4f6]"
-                  />
-                  {shippingError && <p className="text-xs text-[#ef4444]">{shippingError}</p>}
-                </form>
-              )}
-            </div>
-
-            {detailedCart.length > 0 && (
-              <div className="p-6 bg-[#0d0d10] border-t border-[#2a2a35] space-y-2.5 text-xs">
-                <div className="flex justify-between text-base font-bold text-[#f4f4f6]">
-                  <span>Total Final</span>
-                  <span className="font-mono-tabular text-[#d4af37]">${cartFinalTotal.toFixed(2)} USD</span>
-                </div>
+              <div className="flex-1 overflow-y-auto p-6">
                 {checkoutStep === 'cart' ? (
-                  <button
-                    type="button"
-                    onClick={() => setCheckoutStep('shipping')}
-                    className="w-full py-3.5 px-5 text-xs font-semibold bg-[#d4af37] text-[#0d0d10] rounded cursor-pointer"
-                  >
-                    Continuar al Envío (+{pointsToEarnInCart} pts) →
-                  </button>
+                  <div className="space-y-4">
+                    {detailedCart.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-4 bg-[#0B0B0D] border border-[#26262E] rounded-2xl space-y-2"
+                      >
+                        <div className="flex justify-between">
+                          <div className="font-display text-lg font-bold text-[#F4F4F6]">
+                            {item.name}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCart((prev) =>
+                                prev.filter((i) => i.productId !== item.id)
+                              )
+                            }
+                            className="text-xs text-[#A1A1AA] cursor-pointer"
+                          >
+                            Quitar
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between pt-2 border-t border-[#26262E]">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => changeCartQty(item.id, -1)}
+                              className="w-7 h-7 rounded-lg bg-[#16161A] border border-[#26262E] cursor-pointer"
+                            >
+                              −
+                            </button>
+                            <span className="w-6 text-center font-mono-tabular text-xs">
+                              {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => changeCartQty(item.id, 1)}
+                              className="w-7 h-7 rounded-lg bg-[#16161A] border border-[#26262E] cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+                          <span className="font-mono-tabular text-sm font-bold text-[#D9A05B]">
+                            ${item.lineTotal.toFixed(2)} USD
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 ) : (
-                  <button
-                    type="submit"
-                    form="storeCheckoutForm"
-                    className="w-full py-3.5 px-5 text-xs font-semibold bg-[#d4af37] text-[#0d0d10] rounded cursor-pointer"
+                  <form
+                    id="storeCheckoutForm"
+                    onSubmit={handleStoreCheckout}
+                    className="space-y-4"
                   >
-                    Confirmar Compra (+{pointsToEarnInCart} pts)
-                  </button>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Nombre Completo"
+                      value={shippingData.name}
+                      onChange={(e) =>
+                        setShippingData({
+                          ...shippingData,
+                          name: e.target.value,
+                        })
+                      }
+                      className="w-full px-4 py-3 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                    />
+                    <input
+                      type="text"
+                      required
+                      placeholder="Dirección de Entrega"
+                      value={shippingData.address}
+                      onChange={(e) =>
+                        setShippingData({
+                          ...shippingData,
+                          address: e.target.value,
+                        })
+                      }
+                      className="w-full px-4 py-3 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                    />
+                    {shippingError && (
+                      <p className="text-xs text-[#ef4444]">{shippingError}</p>
+                    )}
+                  </form>
                 )}
               </div>
-            )}
-          </aside>
-        </div>
-      )}
 
-      {/* REWARD CONFIRMATION MODAL */}
-      {rewardConfirmationModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
-          <div className="w-full max-w-lg bg-[#18181d] border-2 border-[#d4af37] rounded-lg p-7 space-y-5">
-            <div className="flex items-start justify-between border-b border-[#2a2a35] pb-4">
-              <div>
-                <div className="text-xs font-mono-tabular text-[#22c55e]">
-                  {rewardConfirmationModal.type.toUpperCase()} CONFIRMADO · #{rewardConfirmationModal.code}
+              {detailedCart.length > 0 && (
+                <div className="p-6 bg-[#0B0B0D] border-t border-[#26262E] space-y-3 text-xs">
+                  <div className="flex justify-between text-base font-bold text-[#F4F4F6]">
+                    <span>Total Final</span>
+                    <span className="font-mono-tabular text-[#D9A05B]">
+                      ${cartFinalTotal.toFixed(2)} USD
+                    </span>
+                  </div>
+                  {checkoutStep === 'cart' ? (
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutStep('shipping')}
+                      className="w-full py-3.5 px-5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl cursor-pointer"
+                    >
+                      Continuar al Envío (+{pointsToEarnInCart} pts) →
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      form="storeCheckoutForm"
+                      className="w-full py-3.5 px-5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl cursor-pointer"
+                    >
+                      Confirmar Compra (+{pointsToEarnInCart} pts)
+                    </button>
+                  )}
                 </div>
-                <h2 className="font-display text-3xl font-bold text-[#f4f4f6]">
-                  ¡Cero fallos, {rewardConfirmationModal.customerName}!
-                </h2>
+              )}
+            </aside>
+          </div>
+        )}
+
+        {/* MODAL DE CONFIRMACIÓN DE RESERVA O COMPRA */}
+        {rewardConfirmationModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
+            <div className="w-full max-w-lg bg-[#16161A] border-2 border-[#D9A05B] rounded-3xl p-7 space-y-5 shadow-2xl">
+              <div className="flex items-start justify-between border-b border-[#26262E] pb-4">
+                <div>
+                  <div className="text-xs font-mono-tabular text-[#22c55e] font-bold">
+                    {rewardConfirmationModal.type.toUpperCase()} CONFIRMADA · #
+                    {rewardConfirmationModal.code}
+                  </div>
+                  <h2 className="font-display text-3xl font-bold text-[#F4F4F6] mt-1">
+                    ¡Reserva lista, {rewardConfirmationModal.customerName}!
+                  </h2>
+                  <p className="text-xs text-[#A1A1AA] mt-1">
+                    {rewardConfirmationModal.summaryTitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRewardConfirmationModal(null)}
+                  className="w-8 h-8 rounded-lg border border-[#26262E] text-[#A1A1AA] cursor-pointer"
+                >
+                  ✕
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setRewardConfirmationModal(null)}
-                className="w-8 h-8 rounded border border-[#2a2a35] text-[#9ca3af] cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="p-5 bg-[#0d0d10] border border-[#d4af37] rounded-lg space-y-2">
-              <div className="font-mono-tabular text-3xl font-bold text-[#22c55e]">
-                +{rewardConfirmationModal.pointsEarned} Puntos VIP
+              <div className="p-5 bg-[#0B0B0D] border border-[#D9A05B]/60 rounded-2xl space-y-2">
+                <div className="font-mono-tabular text-3xl font-bold text-[#22c55e]">
+                  +{rewardConfirmationModal.pointsEarned} Puntos VIP
+                </div>
+                <div className="text-xs font-mono-tabular text-[#D9A05B]">
+                  Nuevo Saldo: {rewardConfirmationModal.newTotalBalance} pts
+                  (Nivel {rewardConfirmationModal.newTierName})
+                </div>
               </div>
-              <div className="text-xs font-mono-tabular text-[#d4af37]">
-                Nuevo Saldo: {rewardConfirmationModal.newTotalBalance} pts (Nivel {rewardConfirmationModal.newTierName})
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {rewardConfirmationModal.whatsappUrl && (
+                  <a
+                    href={rewardConfirmationModal.whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-5 py-2.5 text-xs font-bold bg-[#22c55e] text-[#0B0B0D] rounded-xl"
+                  >
+                    Abrir Confirmación en WhatsApp
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setRewardConfirmationModal(null)}
+                  className="px-5 py-2.5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl cursor-pointer"
+                >
+                  Entendido
+                </button>
               </div>
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => setRewardConfirmationModal(null)}
-                className="px-5 py-2.5 text-xs font-semibold bg-[#d4af37] text-[#0d0d10] rounded cursor-pointer"
-              >
-                Entendido
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* LOYALTY PROFILE MODAL */}
-      {loyaltyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
-          <div className="w-full max-w-lg bg-[#18181d] border border-[#d4af37] rounded-lg p-6 space-y-5">
-            <div className="flex items-center justify-between pb-4 border-b border-[#2a2a35]">
-              <div>
-                <div className="text-xs font-mono-tabular text-[#d4af37]">
-                  NIVEL {vipTier.name.toUpperCase()} VIP
+        {/* MODAL DE PERFIL VIP */}
+        {loyaltyModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
+            <div className="w-full max-w-lg bg-[#16161A] border border-[#D9A05B] rounded-3xl p-6 space-y-5">
+              <div className="flex items-center justify-between pb-4 border-b border-[#26262E]">
+                <div>
+                  <div className="text-xs font-mono-tabular text-[#D9A05B]">
+                    NIVEL {vipTier.name.toUpperCase()} VIP
+                  </div>
+                  <h2 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                    Saldo Total: {loyaltyPoints} Puntos Patrón
+                  </h2>
                 </div>
-                <h2 className="font-display text-2xl font-semibold text-[#f4f4f6]">
-                  Saldo Total: {loyaltyPoints} Puntos Patrón
-                </h2>
+                <button
+                  type="button"
+                  onClick={() => setLoyaltyModalOpen(false)}
+                  className="w-8 h-8 rounded-lg border border-[#26262E] text-[#A1A1AA] cursor-pointer"
+                >
+                  ✕
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setLoyaltyModalOpen(false)}
-                className="w-8 h-8 rounded border border-[#2a2a35] text-[#9ca3af] cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-            <ul className="text-xs text-[#9ca3af] space-y-1.5">
-              {vipTier.perks.map((p, i) => (
-                <li key={i}>· {p}</li>
-              ))}
-            </ul>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => setLoyaltyModalOpen(false)}
-                className="min-h-[48px] px-5 py-2.5 text-xs font-semibold bg-[#d4af37] text-[#0d0d10] rounded-xl cursor-pointer"
-              >
-                Cerrar
-              </button>
+              <ul className="text-xs text-[#A1A1AA] space-y-2">
+                {vipTier.perks.map((p, i) => (
+                  <li key={i}>· {p}</li>
+                ))}
+              </ul>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setLoyaltyModalOpen(false)}
+                  className="min-h-[44px] px-5 py-2 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
       </AppShell>
     </BarberShopProvider>
   );

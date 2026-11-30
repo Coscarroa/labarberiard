@@ -141,8 +141,10 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
     isGenerating: false,
     loadingStepIndex: 0,
     generationSource: null,
+    errorCode: null,
     errorMessage: null,
   });
+  const [isAutoRetrying, setIsAutoRetrying] = useState(false);
 
   // Estado del formulario de Paso 04 (Reserva)
   const todayIso = new Date().toISOString().split('T')[0];
@@ -171,7 +173,7 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
   };
 
   /**
-   * Normaliza la foto capturada/subida exactamente a 768x1024 (3:4) antes de pasar al Paso 02.
+   * Normaliza la foto capturada/subida exactamente a 768x1024 (3:4, JPEG calidad 0.88) antes de pasar al Paso 02.
    * Esta imagen (`normalizedOriginalImage`) se usa tanto para "ANTES" como entrada exacta de la IA.
    */
   const handlePhotoConfirmed = async (dataUrl: string, isDemoPortrait: boolean) => {
@@ -179,7 +181,8 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
       const normalized = await normalizeImageToAspect(
         dataUrl,
         NORMALIZED_TRYON_WIDTH,
-        NORMALIZED_TRYON_HEIGHT
+        NORMALIZED_TRYON_HEIGHT,
+        { quality: 0.88 }
       );
       setState((prev) => ({
         ...prev,
@@ -192,11 +195,13 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
         generatedImageUrl: null,
         generationSource: null,
         currentStep: 2,
+        errorCode: null,
         errorMessage: null,
       }));
     } catch {
       setState((prev) => ({
         ...prev,
+        errorCode: 'INVALID_IMAGE',
         errorMessage:
           'No se pudo normalizar la imagen capturada a 768×1024. Intenta tomar o subir otra fotografía.',
       }));
@@ -207,6 +212,7 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
     setState((prev) => ({
       ...prev,
       selectedStyle: style,
+      errorCode: null,
       errorMessage: null,
     }));
   };
@@ -215,6 +221,7 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
     setState((prev) => ({
       ...prev,
       colorPreference,
+      errorCode: null,
       errorMessage: null,
     }));
   };
@@ -223,82 +230,108 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
    * Ejecuta la transferencia capilar preservando 100% el rostro, tono de piel, expresión,
    * ropa y fondo del cliente (modificando únicamente la región del cabello y cerquillo).
    *
-   * REGLA ESTRICTA:
-   * - Nunca sustituye la foto del cliente por la foto del modelo del catálogo.
-   * - Normaliza tanto la entrada (ANTES) como la salida (DESPUÉS) a exactamente 768x1024.
-   * - Si el servidor gratuito de Hugging Face falla o tarda, muestra error claro con botón de reintento.
+   * Incluye:
+   * - Pre-compresión 768x1024 JPEG (0.88) para evitar Payload Too Large en Gradio.
+   * - Auto-Retry silencioso (1 reintento automático tras 4 segundos) si el servidor devuelve `SPACE_SLEEPING`.
    */
   const handleGenerateHairTryOn = async () => {
-    if (!state.normalizedOriginalImage) return;
+    if (!state.normalizedOriginalImage || state.isGenerating) return;
 
+    setIsAutoRetrying(false);
     setState((prev) => ({
       ...prev,
       isGenerating: true,
       loadingStepIndex: 0,
+      errorCode: null,
       errorMessage: null,
     }));
 
-    // Progreso visual gradual mientras corre la inferencia real
+    // Progreso por etapas sincronizado con 0-5s, 5-15s y 15-30s+
     const stepTimer1 = setTimeout(() => {
       setState((prev) =>
         prev.isGenerating ? { ...prev, loadingStepIndex: 1 } : prev
       );
-    }, 1200);
+    }, 5000);
     const stepTimer2 = setTimeout(() => {
       setState((prev) =>
         prev.isGenerating ? { ...prev, loadingStepIndex: 2 } : prev
       );
-    }, 3200);
+    }, 15000);
 
     try {
-      // 1. Pre-procesamiento obligatorio en Canvas oculto 768x1024 (3:4)
+      // 1. Pre-procesamiento obligatorio en Canvas oculto 768x1024 (3:4) JPEG calidad 0.88
       const normalizedSource = await normalizeImageToAspect(
         state.normalizedOriginalImage,
         NORMALIZED_TRYON_WIDTH,
-        NORMALIZED_TRYON_HEIGHT
+        NORMALIZED_TRYON_HEIGHT,
+        { quality: 0.88 }
       );
 
+      const callBackendTransfer = async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 50000);
+
+        try {
+          const apiResponse = await fetch('/api/generate-hairstyle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              faceImageBase64: normalizedSource.dataUrl,
+              hairStyleImageUrl: state.selectedStyle.imageUrl,
+              styleId: state.selectedStyle.id,
+              colorPreference: state.colorPreference,
+              width: NORMALIZED_TRYON_WIDTH,
+              height: NORMALIZED_TRYON_HEIGHT,
+              preserveIdentity: true,
+              prompt: state.selectedStyle.technicalConfig.inpaintingPrompt,
+              negativePrompt: state.selectedStyle.technicalConfig.negativePrompt,
+            }),
+            signal: controller.signal,
+          });
+
+          const contentType = apiResponse.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            const data = await apiResponse.json();
+            return { ok: apiResponse.ok, data };
+          }
+          return { ok: false, data: null };
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      };
+
       let rawGeneratedImageUrl: string | null = null;
+      let activeSource: TryOnState['generationSource'] = 'hairfastgan-live';
+      let serverErrorCode: TryOnState['errorCode'] = null;
       let serverErrorMessage: string | null = null;
 
-      // 2. Enviar imagen normalizada al endpoint del servidor (/api/generate-hairstyle)
+      // Primer intento contra el backend multi-fallback
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 45000);
+        let attempt = await callBackendTransfer();
 
-        const apiResponse = await fetch('/api/generate-hairstyle', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            faceImageBase64: normalizedSource.dataUrl,
-            hairStyleImageUrl: state.selectedStyle.imageUrl,
-            styleId: state.selectedStyle.id,
-            colorPreference: state.colorPreference,
-            width: NORMALIZED_TRYON_WIDTH,
-            height: NORMALIZED_TRYON_HEIGHT,
-            preserveIdentity: true,
-            prompt: state.selectedStyle.technicalConfig.inpaintingPrompt,
-            negativePrompt: state.selectedStyle.technicalConfig.negativePrompt,
-          }),
-          signal: controller.signal,
-        });
+        // Auto-Retry Silencioso: si devuelve Cold Start (SPACE_SLEEPING), esperar 4s y reintentar 1 vez automáticamente
+        if (
+          (!attempt.ok || !attempt.data?.success) &&
+          attempt.data?.code === 'SPACE_SLEEPING'
+        ) {
+          setIsAutoRetrying(true);
+          await new Promise((resolve) => setTimeout(resolve, 4000));
+          attempt = await callBackendTransfer();
+          setIsAutoRetrying(false);
+        }
 
-        clearTimeout(timeoutId);
-
-        const contentType = apiResponse.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-          const data = await apiResponse.json();
-          if (apiResponse.ok && data?.success && data?.resultImageUrl) {
-            rawGeneratedImageUrl = data.resultImageUrl;
-          } else if (data?.message) {
-            serverErrorMessage = data.message;
-          }
+        if (attempt.ok && attempt.data?.success && attempt.data?.resultImageUrl) {
+          rawGeneratedImageUrl = attempt.data.resultImageUrl;
+          activeSource = attempt.data.source || 'hairfastgan-live';
+        } else if (attempt.data) {
+          serverErrorCode = attempt.data.code || 'SPACE_SLEEPING';
+          serverErrorMessage = attempt.data.message || null;
         }
       } catch {
-        // Si el endpoint del servidor no está disponible en un despliegue estático, intentar conexión directa abajo
+        setIsAutoRetrying(false);
       }
 
-      // 3. Fallback directo al cliente @gradio/client si no hubo respuesta JSON del servidor
+      // Respaldo cliente @gradio/client si el servidor no devolvió JSON
       if (!rawGeneratedImageUrl && !serverErrorMessage) {
         try {
           const { Client, handle_file } = await import('@gradio/client');
@@ -330,7 +363,7 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
           })();
 
           const timeoutPromise = new Promise<null>((resolve) =>
-            setTimeout(() => resolve(null), 40000)
+            setTimeout(() => resolve(null), 35000)
           );
 
           rawGeneratedImageUrl = await Promise.race([
@@ -342,7 +375,7 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
         }
       }
 
-      // 4. PROHIBIDO sustituir por foto de catálogo: si no hubo salida real de IA, mostrar error/reintento
+      // PROHIBIDO sustituir por foto de catálogo: si no hubo salida real de IA, mostrar error con su código
       if (!rawGeneratedImageUrl) {
         setState((prev) => ({
           ...prev,
@@ -352,20 +385,22 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
             height: normalizedSource.height,
           },
           isGenerating: false,
+          errorCode: serverErrorCode || 'SPACE_SLEEPING',
           errorMessage:
             serverErrorMessage ||
-            'El servidor gratuito de Hugging Face (AIRI-Institute/HairFastGAN) tardó demasiado o está saturado en cola. No reemplazamos tu rostro por fotos de catálogo: pulsa "Reintentar" en unos segundos o configura un HF_TOKEN gratuito en .env.local.',
+            'El servidor gratuito de Hugging Face estaba despertando o con cola saturada. Tu foto original se mantiene intacta: pulsa "Reintentar" en unos segundos o configura HF_TOKEN en .env.local.',
         }));
         return;
       }
 
-      // 5. Normalizar también la imagen resultante a 768x1024 para garantizar coordenadas 1:1 en BeforeAfterSlider
+      // Normalizar también la imagen resultante a 768x1024 (JPEG 0.88) para garantizar coordenadas 1:1 en BeforeAfterSlider
       let finalAlignedAfterUrl = rawGeneratedImageUrl;
       try {
         const normalizedAfter = await normalizeImageToAspect(
           rawGeneratedImageUrl,
           NORMALIZED_TRYON_WIDTH,
-          NORMALIZED_TRYON_HEIGHT
+          NORMALIZED_TRYON_HEIGHT,
+          { quality: 0.88 }
         );
         finalAlignedAfterUrl = normalizedAfter.dataUrl;
       } catch {
@@ -380,9 +415,10 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
           height: normalizedSource.height,
         },
         generatedImageUrl: finalAlignedAfterUrl,
-        generationSource: 'hairfastgan-live',
+        generationSource: activeSource,
         isGenerating: false,
         loadingStepIndex: PROGRESSIVE_AI_LOADING_STEPS.length - 1,
+        errorCode: null,
         errorMessage: null,
         currentStep: 3,
       }));
@@ -390,10 +426,12 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
       setState((prev) => ({
         ...prev,
         isGenerating: false,
+        errorCode: 'INVALID_IMAGE',
         errorMessage:
           'Ocurrió un error al preparar tu fotografía para la transferencia capilar. Por favor, intenta nuevamente.',
       }));
     } finally {
+      setIsAutoRetrying(false);
       clearTimeout(stepTimer1);
       clearTimeout(stepTimer2);
     }
@@ -544,12 +582,19 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
           colorPreference={state.colorPreference}
           isGenerating={state.isGenerating}
           loadingStepIndex={state.loadingStepIndex}
+          errorCode={state.errorCode}
           errorMessage={state.errorMessage}
+          isAutoRetrying={isAutoRetrying}
           onSelectStyle={handleSelectStyle}
           onChangeColorPreference={handleChangeColorPreference}
           onGenerateTryOn={handleGenerateHairTryOn}
           onBackToCamera={() =>
-            setState((prev) => ({ ...prev, currentStep: 1, errorMessage: null }))
+            setState((prev) => ({
+              ...prev,
+              currentStep: 1,
+              errorCode: null,
+              errorMessage: null,
+            }))
           }
         />
       )}
