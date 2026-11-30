@@ -2,12 +2,8 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Tipos compartidos para los 5 Módulos Operativos y de Fidelización 1099 (Scranton, PA):
- * 1. Fila Virtual en Tiempo Real (Walk-In Queue + Modo Pantalla TV)
- * 2. Perfil Capilar del Cliente ("Mi Ficha Técnica de Corte")
- * 3. Tarjeta Digital de Fidelidad QR & Escáner de Puntos
- * 4. Propinas Digitales Directas al Barbero (100% Independiente 1099)
- * 5. Portal de Pagos de Renta de Silla sincronizado con Reporte Fiscal Scranton
+ * Tipos compartidos para los Módulos Operativos, Privacidad OTP WhatsApp,
+ * CRUD de Clientes y Fidelización 1099 (Scranton, PA).
  */
 
 export type WalkInStatus = 'en_fila' | 'en_silla' | 'atendido';
@@ -30,11 +26,35 @@ export interface WalkInQueueEntry {
   technicalSpecNote?: string;
 }
 
+export type ClientVipLevel = 'Bronce' | 'Plata' | 'Oro';
+
+export interface ClientHaircutHistoryEntry {
+  id: string;
+  date: string;
+  serviceName: string;
+  barberName: string;
+  priceUsd: number;
+  tryOnPhotoUrl?: string;
+  notes?: string;
+}
+
+export interface ClientRewardCoupon {
+  id: string;
+  code: string;
+  rewardTitle: string;
+  pointsCost: number;
+  redeemedAtDate: string;
+  status: 'activo' | 'usado';
+}
+
 export interface ClientTechnicalHairSpec {
   id: string;
   clientName: string;
   clientPhone: string;
+  /** Solo dígitos (con código de país), clave única para validación OTP WhatsApp */
+  normalizedPhone: string;
   vipCode: string;
+  pointsBalance: number;
   fadeType: string;
   sideGuardNumber: string;
   topWorkStyle: string;
@@ -45,6 +65,8 @@ export interface ClientTechnicalHairSpec {
   preferredBarberChairId: string;
   lastUpdatedDate: string;
   lastUpdatedBy: string;
+  haircutHistory: ClientHaircutHistoryEntry[];
+  redeemedCoupons: ClientRewardCoupon[];
 }
 
 export interface BarberDirectTipConfig1099 {
@@ -79,8 +101,7 @@ export interface BoothRentPaymentRecord {
 
 export const STORAGE_KEYS_1099 = {
   WALK_IN_QUEUE: 'rd_scranton_walkin_queue_v1',
-  HAIR_SPECS_DIRECTORY: 'rd_scranton_client_hair_specs_v1',
-  ACTIVE_CLIENT_SPEC_ID: 'rd_scranton_active_client_spec_id_v1',
+  HAIR_SPECS_DIRECTORY: 'rd_scranton_client_hair_specs_v2',
   BARBER_TIPS_1099: 'rd_scranton_barber_tips_1099_v1',
   BOOTH_RENT_PAYMENTS: 'rd_scranton_booth_rent_payments_v1',
   SCRANTON_LEDGER: 'rd_scranton_pa_1099_ledger_v1',

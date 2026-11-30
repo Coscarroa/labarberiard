@@ -283,6 +283,28 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
     } catch {}
   }, [queue]);
 
+  // Sincronización en vivo cuando Quick Scan QR u otra vista hace Check-In
+  useEffect(() => {
+    const syncQueueFromStorage = () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEYS_1099.WALK_IN_QUEUE);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            setQueue(parsed);
+          }
+        }
+      } catch {}
+    };
+
+    window.addEventListener('rd-walkin-queue-updated', syncQueueFromStorage);
+    window.addEventListener('storage', syncQueueFromStorage);
+    return () => {
+      window.removeEventListener('rd-walkin-queue-updated', syncQueueFromStorage);
+      window.removeEventListener('storage', syncQueueFromStorage);
+    };
+  }, []);
+
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();

@@ -38,6 +38,7 @@ import {
   DollarSign,
   FileText,
   Tv,
+  QrCode,
 } from 'lucide-react';
 import { HairTryOnWizard } from './components/HairTryOnWizard';
 import { BookingPayload } from './types/hairstyle';
@@ -47,7 +48,21 @@ import { StaffLoginModal } from './components/StaffLoginModal';
 import { ScrantonFiscalModule } from './components/ScrantonFiscalModule';
 import { WalkInQueueModule } from './components/WalkInQueueModule';
 import { ClientHairProfile } from './components/ClientHairProfile';
+import { ClientsCrudModule } from './components/ClientsCrudModule';
 import { BoothRentTracker } from './components/BoothRentTracker';
+import {
+  QuickQrScannerModal,
+  QuickScanActionMode,
+  QuickScanCompletedPayload,
+} from './components/QuickQrScannerModal';
+import { ClientTechnicalHairSpec } from './types/operations1099';
+import {
+  checkInClientToWalkInQueue,
+  loadClientsDirectory,
+  normalizePhoneDigits,
+  phonesMatch,
+  saveClientsDirectory,
+} from './utils/clientDirectoryStore';
 import {
   ActiveSession,
   StaffUser,
@@ -699,7 +714,25 @@ export default function App() {
   >(null);
   const [globalTvModeOpen, setGlobalTvModeOpen] = useState<boolean>(false);
 
-  // Puntos de Fidelidad & Niveles VIP
+  // Base de Datos Central de Clientes (Sincronizada con Login OTP WhatsApp, Barbero y Admin CRUD)
+  const [clientsDirectory, setClientsDirectory] = useState<
+    ClientTechnicalHairSpec[]
+  >(() => loadClientsDirectory());
+  const [authenticatedClientId, setAuthenticatedClientId] = useState<
+    string | null
+  >(null);
+
+  React.useEffect(() => {
+    saveClientsDirectory(clientsDirectory);
+  }, [clientsDirectory]);
+
+  const authenticatedClientProfile = useMemo(
+    () =>
+      clientsDirectory.find((c) => c.id === authenticatedClientId) || null,
+    [clientsDirectory, authenticatedClientId]
+  );
+
+  // Puntos de Fidelidad & Niveles VIP (Sincronizados con el cliente autenticado cuando tiene sesión)
   const [loyaltyPoints, setLoyaltyPoints] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('rd_barber_points_v4');
@@ -708,7 +741,10 @@ export default function App() {
     return 750;
   });
 
-  const vipTier = calculateVipTier(loyaltyPoints);
+  const activeDisplayPoints = authenticatedClientProfile
+    ? authenticatedClientProfile.pointsBalance
+    : loyaltyPoints;
+  const vipTier = calculateVipTier(activeDisplayPoints);
 
   const [loyaltyHistory, setLoyaltyHistory] = useState<LoyaltyHistoryEntry[]>(() => {
     try {
@@ -791,11 +827,28 @@ export default function App() {
   // Sub-pestaña activa dentro del Módulo Admin (Vista C)
   const [adminSubTab, setAdminSubTab] = useState<
     | 'usuarios'
+    | 'clientes_crud'
     | 'mapa'
     | 'catalogo_horarios'
     | 'agenda_global'
     | 'fiscal_scranton'
-  >('fiscal_scranton');
+  >('clientes_crud');
+
+  // Quick Scan QR (Cámara en Paneles Barbero y Admin)
+  const [quickScanOpen, setQuickScanOpen] = useState(false);
+  const [quickScanDefaultAction, setQuickScanDefaultAction] =
+    useState<QuickScanActionMode>('open_profile');
+  const [selectedClientIdForFocus, setSelectedClientIdForFocus] = useState<
+    string | null
+  >(null);
+  const [selectedClientFocusNonce, setSelectedClientFocusNonce] = useState(0);
+  const [quickScanBanner, setQuickScanBanner] = useState<{
+    clientId: string;
+    clientName: string;
+    title: string;
+    detail: string;
+    action: QuickScanActionMode;
+  } | null>(null);
 
   // Checkout Tienda
   const [checkoutStep, setCheckoutStep] = useState<'cart' | 'shipping'>('cart');
@@ -1427,12 +1480,41 @@ export default function App() {
     return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
   };
 
+  const handleCreateClientRecord = (newClient: ClientTechnicalHairSpec) => {
+    setClientsDirectory((prev) => [newClient, ...prev]);
+  };
+
+  const handleUpdateClientRecord = (updatedClient: ClientTechnicalHairSpec) => {
+    setClientsDirectory((prev) =>
+      prev.map((c) => (c.id === updatedClient.id ? updatedClient : c))
+    );
+    if (authenticatedClientId === updatedClient.id) {
+      setLoyaltyPoints(updatedClient.pointsBalance);
+    }
+  };
+
+  const handleDeleteClientRecord = (clientId: string) => {
+    setClientsDirectory((prev) => prev.filter((c) => c.id !== clientId));
+    if (authenticatedClientId === clientId) {
+      setAuthenticatedClientId(null);
+    }
+  };
+
   const handleAdjustLoyaltyPoints = (
     pointsDelta: number,
     description: string,
     orderCode: string
   ) => {
     setLoyaltyPoints((prev) => Math.max(0, prev + pointsDelta));
+    if (authenticatedClientId) {
+      setClientsDirectory((prev) =>
+        prev.map((c) =>
+          c.id === authenticatedClientId
+            ? { ...c, pointsBalance: Math.max(0, c.pointsBalance + pointsDelta) }
+            : c
+        )
+      );
+    }
     setLoyaltyHistory((prev) => [
       {
         id: `lh-${Date.now()}`,
@@ -1465,6 +1547,36 @@ export default function App() {
         `Corte Completado (${targetApt.serviceName}) · Cliente: ${targetApt.clientName}`,
         `DONE-${targetApt.id.slice(-4)}`
       );
+
+      // Acreditar también en la Base Central de Clientes y sumar a su Historial Cronológico
+      const aptNormPhone = normalizePhoneDigits(targetApt.clientPhone);
+      setClientsDirectory((prev) =>
+        prev.map((client) => {
+          const matchesPhone =
+            aptNormPhone.length >= 8 &&
+            phonesMatch(client.normalizedPhone, aptNormPhone);
+          const matchesName =
+            client.clientName.trim().toLowerCase() ===
+            targetApt.clientName.trim().toLowerCase();
+          if (!matchesPhone && !matchesName) return client;
+          return {
+            ...client,
+            pointsBalance: client.pointsBalance + autoPts,
+            haircutHistory: [
+              {
+                id: `hc-done-${Date.now()}`,
+                date: targetApt.date,
+                serviceName: targetApt.serviceName,
+                barberName: targetApt.barberName,
+                priceUsd: targetApt.servicePrice,
+                tryOnPhotoUrl: targetApt.tryOnImageUrl,
+                notes: 'Corte completado en silla',
+              },
+              ...(client.haircutHistory || []),
+            ],
+          };
+        })
+      );
     }
 
     setAppointments((prev) =>
@@ -1472,6 +1584,124 @@ export default function App() {
         apt.id === appointmentId ? { ...apt, status: nextStatus } : apt
       )
     );
+  };
+
+  // =========================================================================
+  // QUICK SCAN QR (CÁMARA EN BARBERO Y ADMIN: ABRIR FICHA O CHECK-IN)
+  // =========================================================================
+  const openQuickScanner = (
+    preferredAction: QuickScanActionMode = 'open_profile'
+  ) => {
+    setQuickScanDefaultAction(preferredAction);
+    setQuickScanOpen(true);
+  };
+
+  const focusClientProfileInActivePanel = (client: ClientTechnicalHairSpec) => {
+    setSelectedClientIdForFocus(client.id);
+    setSelectedClientForHairSpec(client.clientName);
+    setSelectedClientFocusNonce((n) => n + 1);
+
+    if (activeView === 'admin') {
+      setAdminSubTab('clientes_crud');
+      setTimeout(() => {
+        const el = document.getElementById('admin-clients-crud');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    } else if (activeView === 'barbero') {
+      setTimeout(() => {
+        const el = document.getElementById('barber-client-hair-spec');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    }
+  };
+
+  const executeQuickScanCheckIn = (client: ClientTechnicalHairSpec) => {
+    // Buscar si el cliente tiene una cita pendiente registrada
+    const pendingApt = appointments.find(
+      (apt) =>
+        (apt.status || 'pendiente') === 'pendiente' &&
+        (apt.clientName.trim().toLowerCase() ===
+          client.clientName.trim().toLowerCase() ||
+          phonesMatch(apt.clientPhone, client.normalizedPhone))
+    );
+
+    const targetChair =
+      (pendingApt && chairs.find((c) => c.id === pendingApt.chairId)) ||
+      (activeView === 'barbero'
+        ? activeBarberChair
+        : chairs.find((c) => c.id === client.preferredBarberChairId) ||
+          chairs[0]);
+
+    const fallbackService = services[0] || {
+      id: 'srv-1',
+      name: 'Corte Clásico & Skin Fade',
+      price: 30,
+      duration: 45,
+    };
+
+    const result = checkInClientToWalkInQueue({
+      client,
+      chairId: targetChair.id,
+      barberName: targetChair.barberName,
+      serviceId: pendingApt ? pendingApt.serviceId : fallbackService.id,
+      serviceName: pendingApt
+        ? `${pendingApt.serviceName} (Cita ${pendingApt.time})`
+        : fallbackService.name,
+      serviceDurationMinutes: pendingApt
+        ? pendingApt.serviceDuration
+        : fallbackService.duration,
+      servicePriceUsd: pendingApt
+        ? pendingApt.servicePrice
+        : fallbackService.price,
+    });
+
+    const summaryTitle =
+      result.status === 'already_in_queue'
+        ? `CLIENTE YA EN FILA (${result.entry.ticketCode})`
+        : pendingApt
+        ? `CHECK-IN DE CITA CONFIRMADO (${result.entry.ticketCode})`
+        : `CHECK-IN WALK-IN CONFIRMADO (${result.entry.ticketCode})`;
+
+    const summaryDetail =
+      result.status === 'already_in_queue'
+        ? `${client.clientName} ya tenía turno activo (${result.entry.ticketCode}) con ${result.entry.barberName}.`
+        : pendingApt
+        ? `Llegada registrada para cita de las ${pendingApt.time} con ${targetChair.barberName} (Silla #0${targetChair.number}). Ticket ${result.entry.ticketCode} visible en Fila y Pantalla TV.`
+        : `${client.clientName} ingresado automáticamente a la Fila Walk-In con ${targetChair.barberName} (Silla #0${targetChair.number}). Ticket ${result.entry.ticketCode} activo en Pantalla TV.`;
+
+    return { summaryTitle, summaryDetail };
+  };
+
+  const handleQuickScanMatched = (payload: QuickScanCompletedPayload) => {
+    const { client, action } = payload;
+
+    if (action === 'quick_checkin') {
+      const checkInOutcome = executeQuickScanCheckIn(client);
+      setQuickScanBanner({
+        clientId: client.id,
+        clientName: client.clientName,
+        title: checkInOutcome.summaryTitle,
+        detail: checkInOutcome.summaryDetail,
+        action: 'quick_checkin',
+      });
+      return checkInOutcome;
+    }
+
+    focusClientProfileInActivePanel(client);
+    const openOutcome = {
+      summaryTitle: 'PERFIL VIP CARGADO AUTOMÁTICAMENTE',
+      summaryDetail: `Se abrió la Ficha Técnica y billetera de ${client.clientName} (${client.pointsBalance} pts · ${client.vipCode}) en el panel ${
+        activeView === 'admin' ? 'Admin' : 'Barbero'
+      }.`,
+    };
+    setQuickScanBanner({
+      clientId: client.id,
+      clientName: client.clientName,
+      title: openOutcome.summaryTitle,
+      detail: openOutcome.summaryDetail,
+      action: 'open_profile',
+    });
+    return openOutcome;
   };
 
   // =========================================================================
@@ -1689,7 +1919,7 @@ export default function App() {
         onSelectView={handleSelectViewWithGuard}
         freeChairsCount={chairs.filter((c) => c.status === 'libre').length}
         totalChairsCount={chairs.length}
-        loyaltyPoints={loyaltyPoints}
+        loyaltyPoints={activeDisplayPoints}
         vipTierName={vipTier.name}
         cartTotalQty={cartItemsCount}
         watchedChairsCount={watchedChairIds.length}
@@ -2294,41 +2524,58 @@ export default function App() {
               </div>
             </section>
 
-            {/* MÓDULOS 2, 3 Y 4 EN VISTA CLIENTE: MI FICHA CAPILAR + TARJETA FIDELIDAD QR + PROPINAS 1099 */}
-            <ClientHairProfile
-              chairs={chairs}
-              loyaltyPoints={loyaltyPoints}
-              vipTierName={vipTier.name}
-              vipDiscountLabel={`${Math.round(
-                vipTier.discountRate * 100
-              )}% desc. VIP`}
-              lastTryOnBooking={attachedTryOnBooking}
-              selectedClientNameFromBarber={selectedClientForHairSpec}
-              isStaffAuthenticated={Boolean(activeSession)}
-              staffRole={activeSession?.role}
-              assignedChairId={activeSession?.assignedChairId}
-              onAdjustLoyaltyPoints={handleAdjustLoyaltyPoints}
-            />
+            {/* ACCESO PRIVADO A MI FICHA CAPILAR, PUNTOS VIP & PROPINAS 1099 (SIN EXPONER DATOS) */}
+            <section className="bg-[#16161A] border border-[#D9A05B]/40 rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col md:flex-row md:items-center justify-between gap-5">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#D9A05B]/15 border border-[#D9A05B]/40 text-[#D9A05B] text-xs font-mono-tabular font-bold">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>PERFIL PRIVADO PROTEGIDO CON OTP WHATSAPP</span>
+                </div>
+                <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6]">
+                  {authenticatedClientProfile
+                    ? `Mi Ficha Activa · ${authenticatedClientProfile.clientName}`
+                    : 'Accede a tu Ficha Capilar, Puntos VIP & Propinas 1099'}
+                </h2>
+                <p className="text-xs sm:text-sm text-[#A1A1AA] max-w-2xl">
+                  Consulta tus medidas exactas de degradado, historial de cortes, canjea tus puntos por cupones digitales o envía propina directa a tu barbero con verificación segura por WhatsApp.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveView('perfil')}
+                className="min-h-[50px] px-6 py-3 rounded-2xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer shrink-0 shadow-lg transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>
+                  {authenticatedClientProfile
+                    ? 'Abrir Mi Ficha Privada →'
+                    : 'Entrar a Mi Ficha con WhatsApp →'}
+                </span>
+              </button>
+            </section>
           </div>
         )}
 
         {/* =====================================================================
-            VISTA A.1B: MI FICHA TÉCNICA DE CORTE, TARJETA DIGITAL QR & PROPINAS 1099
+            VISTA A.1B: MI FICHA PRIVADA (BLOQUEO OTP WHATSAPP + PERFIL + CANJE + PROPINAS 1099)
            ===================================================================== */}
         {activeView === 'perfil' && (
           <ClientHairProfile
+            brandName={BRAND_NAME}
             chairs={chairs}
-            loyaltyPoints={loyaltyPoints}
-            vipTierName={vipTier.name}
-            vipDiscountLabel={`${Math.round(
-              vipTier.discountRate * 100
-            )}% desc. VIP`}
+            clients={clientsDirectory}
+            authenticatedClientId={authenticatedClientId}
+            onAuthenticateClient={(clientId) => {
+              setAuthenticatedClientId(clientId);
+              const found = clientsDirectory.find((c) => c.id === clientId);
+              if (found) setLoyaltyPoints(found.pointsBalance);
+            }}
+            onLogoutClient={() => setAuthenticatedClientId(null)}
+            onRegisterNewClient={handleCreateClientRecord}
+            onUpdateClient={handleUpdateClientRecord}
+            appointments={appointments}
             lastTryOnBooking={attachedTryOnBooking}
-            selectedClientNameFromBarber={selectedClientForHairSpec}
-            isStaffAuthenticated={Boolean(activeSession)}
-            staffRole={activeSession?.role}
-            assignedChairId={activeSession?.assignedChairId}
-            onAdjustLoyaltyPoints={handleAdjustLoyaltyPoints}
+            focusTriggerNonce={selectedClientFocusNonce}
           />
         )}
 
@@ -2520,6 +2767,15 @@ export default function App() {
                   <div className="flex flex-wrap items-center gap-3">
                     <button
                       type="button"
+                      onClick={() => openQuickScanner('open_profile')}
+                      className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#0B0B0D] text-xs font-bold flex items-center gap-2 cursor-pointer shadow-lg"
+                    >
+                      <QrCode className="w-4 h-4" />
+                      <span>Quick Scan QR</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setGlobalTvModeOpen(true)}
                       className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] text-xs font-bold flex items-center gap-2 cursor-pointer shadow-lg"
                     >
@@ -2554,6 +2810,44 @@ export default function App() {
                     )}
                   </div>
                 </div>
+
+                {quickScanBanner && (
+                  <div className="p-4 rounded-2xl bg-[#22C55E]/10 border border-[#22C55E]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-mono-tabular font-bold text-[#22C55E] flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>{quickScanBanner.title}</span>
+                      </div>
+                      <p className="text-xs text-[#F4F4F6]">
+                        {quickScanBanner.detail}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {quickScanBanner.action === 'quick_checkin' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const found = clientsDirectory.find(
+                              (c) => c.id === quickScanBanner.clientId
+                            );
+                            if (found) focusClientProfileInActivePanel(found);
+                          }}
+                          className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#D9A05B] text-[#0B0B0D] text-xs font-bold cursor-pointer"
+                        >
+                          Abrir Ficha
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setQuickScanBanner(null)}
+                        aria-label="Cerrar aviso de Quick Scan"
+                        className="min-h-[40px] min-w-[40px] rounded-xl bg-[#0B0B0D] border border-[#26262E] text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* 1. CONTROL DE DISPONIBILIDAD EN VIVO (INTERRUPTOR GRANDE Y TÁCTIL) */}
                 <div className="space-y-3">
@@ -2854,21 +3148,20 @@ export default function App() {
                 isAdminInspecting={activeSession.role === 'admin'}
               />
 
-              {/* 5. FICHA TÉCNICA CAPILAR DEL CLIENTE + ESCÁNER PUNTOS QR + CONFIG PROPINAS 1099 */}
+              {/* 5. OPERACIÓN EN SILLA: REGISTRAR NUEVO CLIENTE + ACTUALIZAR FICHA TÉCNICA / SUMAR PUNTOS */}
               <div id="barber-client-hair-spec">
-                <ClientHairProfile
+                <ClientsCrudModule
+                  mode="barber"
                   chairs={chairs}
-                  loyaltyPoints={loyaltyPoints}
-                  vipTierName={vipTier.name}
-                  vipDiscountLabel={`${Math.round(
-                    vipTier.discountRate * 100
-                  )}% desc. VIP`}
-                  lastTryOnBooking={attachedTryOnBooking}
-                  selectedClientNameFromBarber={selectedClientForHairSpec}
-                  isStaffAuthenticated={true}
-                  staffRole={activeSession.role}
-                  assignedChairId={activeBarberChair.id}
-                  onAdjustLoyaltyPoints={handleAdjustLoyaltyPoints}
+                  clients={clientsDirectory}
+                  onCreateClient={handleCreateClientRecord}
+                  onUpdateClient={handleUpdateClientRecord}
+                  activeBarberChairId={activeBarberChair.id}
+                  activeBarberName={activeBarberChair.barberName}
+                  selectedClientNameFocus={selectedClientForHairSpec}
+                  selectedClientIdFocus={selectedClientIdForFocus}
+                  selectedClientFocusNonce={selectedClientFocusNonce}
+                  onOpenQuickScan={() => openQuickScanner('open_profile')}
                 />
               </div>
             </div>
@@ -2894,37 +3187,106 @@ export default function App() {
                   </h1>
                 </div>
 
-                {/* Resumen Ejecutivo Rápido */}
-                <div className="grid grid-cols-3 gap-3 shrink-0">
-                  <div className="px-4 py-2.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
-                    <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
-                      USUARIOS RBAC
+                {/* Acciones Rápidas + Resumen Ejecutivo */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openQuickScanner('quick_checkin')}
+                    className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#22C55E] hover:bg-[#16A34A] text-[#0B0B0D] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shadow-lg shrink-0"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    <span>Quick Scan QR</span>
+                  </button>
+
+                  <div className="grid grid-cols-3 gap-3 shrink-0">
+                    <div className="px-4 py-2.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
+                      <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                        USUARIOS RBAC
+                      </div>
+                      <div className="font-mono-tabular text-lg font-bold text-[#F4F4F6]">
+                        {staffUsers.length}
+                      </div>
                     </div>
-                    <div className="font-mono-tabular text-lg font-bold text-[#F4F4F6]">
-                      {staffUsers.length}
+                    <div className="px-4 py-2.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
+                      <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                        RESERVAS
+                      </div>
+                      <div className="font-mono-tabular text-lg font-bold text-[#D9A05B]">
+                        {appointments.length}
+                      </div>
                     </div>
-                  </div>
-                  <div className="px-4 py-2.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
-                    <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
-                      RESERVAS
-                    </div>
-                    <div className="font-mono-tabular text-lg font-bold text-[#D9A05B]">
-                      {appointments.length}
-                    </div>
-                  </div>
-                  <div className="px-4 py-2.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
-                    <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
-                      INGRESOS
-                    </div>
-                    <div className="font-mono-tabular text-lg font-bold text-[#22c55e]">
-                      ${totalRevenueUsd}
+                    <div className="px-4 py-2.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
+                      <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                        INGRESOS
+                      </div>
+                      <div className="font-mono-tabular text-lg font-bold text-[#22c55e]">
+                        ${totalRevenueUsd}
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Pestañas de los 5 Sub-módulos de Admin */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {quickScanBanner && (
+                <div className="p-4 rounded-2xl bg-[#22C55E]/10 border border-[#22C55E]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-mono-tabular font-bold text-[#22C55E] flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>{quickScanBanner.title}</span>
+                    </div>
+                    <p className="text-xs text-[#F4F4F6]">
+                      {quickScanBanner.detail}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {quickScanBanner.action === 'quick_checkin' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const found = clientsDirectory.find(
+                            (c) => c.id === quickScanBanner.clientId
+                          );
+                          if (found) focusClientProfileInActivePanel(found);
+                        }}
+                        className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#D9A05B] text-[#0B0B0D] text-xs font-bold cursor-pointer"
+                      >
+                        Abrir Perfil
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setQuickScanBanner(null)}
+                      aria-label="Cerrar aviso de Quick Scan"
+                      className="min-h-[40px] min-w-[40px] rounded-xl bg-[#0B0B0D] border border-[#26262E] text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Pestañas de los 6 Sub-módulos de Admin */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setAdminSubTab('clientes_crud')}
+                  className={`min-h-[54px] p-4 rounded-2xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
+                    adminSubTab === 'clientes_crud'
+                      ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B] font-bold shadow-lg'
+                      : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E] hover:text-[#F4F4F6]'
+                  }`}
+                >
+                  <UserPlus className="w-5 h-5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">
+                      👥 Clientes CRUD
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      Base OTP, puntos y fichas ({clientsDirectory.length})
+                    </div>
+                  </div>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setAdminSubTab('usuarios')}
@@ -2937,7 +3299,7 @@ export default function App() {
                   <Users className="w-5 h-5 shrink-0" />
                   <div>
                     <div className="text-xs font-bold">
-                      1. Usuarios y Roles (CRUD)
+                      Usuarios RBAC
                     </div>
                     <div className="text-[10px] opacity-80">
                       Accesos de Admin y Barberos
@@ -2957,7 +3319,7 @@ export default function App() {
                   <MapPin className="w-5 h-5 shrink-0" />
                   <div>
                     <div className="text-xs font-bold">
-                      2. Configuración del Mapa
+                      Config. Mapa
                     </div>
                     <div className="text-[10px] opacity-80">
                       Editor Drag &amp; Drop de sillas
@@ -2977,7 +3339,7 @@ export default function App() {
                   <Scissors className="w-5 h-5 shrink-0" />
                   <div>
                     <div className="text-xs font-bold">
-                      3. Catálogo y Horarios
+                      Catálogo &amp; Horario
                     </div>
                     <div className="text-[10px] opacity-80">
                       Servicios, precios y apertura
@@ -2997,10 +3359,10 @@ export default function App() {
                   <TrendingUp className="w-5 h-5 shrink-0" />
                   <div>
                     <div className="text-xs font-bold">
-                      4. Agenda Global &amp; Métricas
+                      Agenda Global
                     </div>
                     <div className="text-[10px] opacity-80">
-                      Semana completa y monetización
+                      Semana completa y métricas
                     </div>
                   </div>
                 </button>
@@ -3017,15 +3379,34 @@ export default function App() {
                   <FileText className="w-5 h-5 shrink-0" />
                   <div>
                     <div className="text-xs font-bold">
-                      5. Fiscal Scranton 1099 &amp; PDF
+                      Fiscal Scranton 1099
                     </div>
                     <div className="text-[10px] opacity-80">
-                      Impuestos PA/Berkheimer y Contrato
+                      Impuestos PA y Contrato PDF
                     </div>
                   </div>
                 </button>
               </div>
             </section>
+
+            {/* =================================================================
+                SUB-MÓDULO 0: CLIENTES CRUD CENTRALIZADO (CONECTADO A LOGIN OTP WHATSAPP)
+               ================================================================= */}
+            {adminSubTab === 'clientes_crud' && (
+              <div id="admin-clients-crud">
+                <ClientsCrudModule
+                  mode="admin"
+                  chairs={chairs}
+                  clients={clientsDirectory}
+                  onCreateClient={handleCreateClientRecord}
+                  onUpdateClient={handleUpdateClientRecord}
+                  onDeleteClient={handleDeleteClientRecord}
+                  selectedClientIdFocus={selectedClientIdForFocus}
+                  selectedClientFocusNonce={selectedClientFocusNonce}
+                  onOpenQuickScan={() => openQuickScanner('open_profile')}
+                />
+              </div>
+            )}
 
             {/* =================================================================
                 SUB-MÓDULO 1: GESTIÓN DE USUARIOS Y ROLES (CRUD COMPLETO RBAC)
@@ -4175,6 +4556,17 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {/* Modal Escáner Rápido QR (Quick Scan con cámara para Barbero y Admin) */}
+        <QuickQrScannerModal
+          isOpen={quickScanOpen}
+          roleLabel={activeView === 'admin' ? 'Admin' : 'Barbero'}
+          defaultAction={quickScanDefaultAction}
+          clients={clientsDirectory}
+          onClose={() => setQuickScanOpen(false)}
+          onScanMatched={handleQuickScanMatched}
+          onOpenMatchedProfile={focusClientProfileInActivePanel}
+        />
       </AppShell>
     </BarberShopProvider>
   );

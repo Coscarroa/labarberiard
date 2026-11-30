@@ -2,37 +2,64 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Entregable 2: ClientHairProfile.tsx
- * Integra de forma cohesiva:
- * - Módulo 2: Perfil Capilar del Cliente ("Mi Ficha Técnica de Corte") para Cliente y Barbero
- * - Módulo 3: Sistema de Puntos de Fidelidad (Bronce, Plata, Oro) + Tarjeta Digital QR + Escáner Staff
- * - Módulo 4: Propinas Digitales Directas al Barbero (100% Independiente 1099: CashApp, Venmo, Zelle)
+ * Módulo Privado "Mi Ficha" (Perfil Capilar, Historial de Cortes, Billetera de Puntos QR
+ * con Canje de Cupones Digitales y Propinas Directas 1099).
+ *
+ * PRIVACIDAD Y SEGURIDAD:
+ * - Cero selector público de clientes: ningún dato de otro cliente es visible sin sesión.
+ * - Autenticación por Teléfono + Código OTP de 6 dígitos vía WhatsApp.
+ * - Auto-registro rápido conectado a la base de datos central en localStorage.
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Scissors,
   Crown,
-  QrCode,
-  DollarSign,
   CheckCircle2,
-  Sparkles,
-  User,
-  Edit3,
   Save,
   ExternalLink,
   Copy,
   Check,
   ShieldCheck,
-  Gift,
   Camera,
-  ScanLine,
+  Lock,
+  LogOut,
+  Phone,
+  MessageSquare,
+  UserPlus,
+  KeyRound,
+  History,
+  Gift,
+  Ticket,
+  Calendar,
+  Sparkles,
+  AlertCircle,
+  RefreshCw,
+  X,
 } from 'lucide-react';
 import {
   BarberDirectTipConfig1099,
+  ClientHaircutHistoryEntry,
+  ClientRewardCoupon,
   ClientTechnicalHairSpec,
   STORAGE_KEYS_1099,
 } from '../types/operations1099';
+import QRCode from 'qrcode';
+import {
+  COUNTRY_CODES,
+  FADE_OPTIONS,
+  GUARD_OPTIONS,
+  INITIAL_BARBER_TIPS_1099,
+  LINEUP_BEARD_OPTIONS,
+  REWARD_CATALOG,
+  TOP_WORK_OPTIONS,
+  buildClientLoyaltyQrPayload,
+  generateSecureSixDigitOtp,
+  getClientVipLevel,
+  isSafeImageUrl,
+  normalizePhoneDigits,
+  phonesMatch,
+} from '../utils/clientDirectoryStore';
 
 export interface HairProfileChairRef {
   id: string;
@@ -42,292 +69,141 @@ export interface HairProfileChairRef {
   specialty: string;
 }
 
+export interface ClientAppointmentMatch {
+  id: string;
+  date: string;
+  time: string;
+  serviceName: string;
+  barberName: string;
+  servicePrice: number;
+  clientName: string;
+  clientPhone: string;
+  tryOnImageUrl?: string;
+}
+
 export interface ClientHairProfileProps {
+  brandName: string;
   chairs: HairProfileChairRef[];
-  loyaltyPoints: number;
-  vipTierName: 'Bronce' | 'Plata' | 'Oro';
-  vipDiscountLabel: string;
+  clients: ClientTechnicalHairSpec[];
+  authenticatedClientId: string | null;
+  onAuthenticateClient: (clientId: string) => void;
+  onLogoutClient: () => void;
+  onRegisterNewClient: (newClient: ClientTechnicalHairSpec) => void;
+  onUpdateClient: (updatedClient: ClientTechnicalHairSpec) => void;
+  appointments?: ClientAppointmentMatch[];
   lastTryOnBooking?: {
     imageUrl: string;
     styleName: string;
   } | null;
-  selectedClientNameFromBarber?: string | null;
-  isStaffAuthenticated: boolean;
-  staffRole?: 'admin' | 'barber';
-  assignedChairId?: string;
-  onAdjustLoyaltyPoints: (
-    pointsDelta: number,
-    description: string,
-    orderCode: string
-  ) => void;
-  initialSubSection?: 'ficha' | 'fidelidad' | 'propinas';
+  focusTriggerNonce?: number;
 }
 
-const INITIAL_CLIENT_HAIR_SPECS: ClientTechnicalHairSpec[] = [
-  {
-    id: 'spec-1',
-    clientName: 'Mateo Ventura (Mi Perfil)',
-    clientPhone: '+1 (570) 555-0164',
-    vipCode: 'VIP-PATRON-7504',
-    fadeType: 'Mid Skin Fade (Degradado Medio a Piel)',
-    sideGuardNumber: 'Guía #0.5 abierta a #1.5 con cuchareo (C-Stroke)',
-    topWorkStyle: 'Tijera + Texturizado Crop (4 cm · Acabado Mate)',
-    lineupAndBeardStyle: 'Cerquillo Natural a Navaja + Barba Ducktail #2',
-    specialNotes:
-      'Remolino en coronilla derecha (no rebajar de más). Piel sensible en cuello: aplicar loción fría sin alcohol.',
-    referencePhotoUrl:
-      'https://images.unsplash.com/photo-1622286342621-4bd786c2447c?auto=format&fit=crop&w=700&q=85',
-    referenceStyleName: 'Mid Skin Fade + Crop Texturizado',
-    preferredBarberChairId: 'chair-1',
-    lastUpdatedDate: '2026-11-28',
-    lastUpdatedBy: 'Kelvin "El Cirujano" Rosario',
-  },
-  {
-    id: 'spec-2',
-    clientName: 'Anthony "Tony" Peralta',
-    clientPhone: '+1 (570) 555-0173',
-    vipCode: 'VIP-PATRON-8821',
-    fadeType: 'High Razor Fade (Degradado Alto con Navaja)',
-    sideGuardNumber: 'Shaver #000 en base subiendo a guía #2 lateral',
-    topWorkStyle: 'Pompadour Moderno (6 cm arriba · Pomada Brillo Medio)',
-    lineupAndBeardStyle: 'Cerquillo Marcado + Barba Desvanecida a Navaja',
-    specialNotes:
-      'Cicatriz pequeña en ceja izquierda. Prefiere toalla caliente con eucalipto antes de pasar la navaja.',
-    referencePhotoUrl:
-      'https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=700&q=85',
-    referenceStyleName: 'High Razor Fade + Pompadour',
-    preferredBarberChairId: 'chair-1',
-    lastUpdatedDate: '2026-11-26',
-    lastUpdatedBy: 'Kelvin "El Cirujano" Rosario',
-  },
-  {
-    id: 'spec-3',
-    clientName: 'Jayson Méndez',
-    clientPhone: '+1 (570) 555-0192',
-    vipCode: 'VIP-PATRON-5190',
-    fadeType: 'Low Taper Fade (Taper Bajo en Patillas y Nuca)',
-    sideGuardNumber: 'Guía #1 en laterales manteniendo volumen oscuro',
-    topWorkStyle: 'Mullet Moderno con Textura a Navaja y Tijera Entresacadora',
-    lineupAndBeardStyle: 'Cerquillo Limpio + Candado Perfilado',
-    specialNotes:
-      'Conservar largo en la nuca (Mullet). Aplicar polvo texturizador Caballero Lab al finalizar.',
-    referencePhotoUrl:
-      'https://images.unsplash.com/photo-1517832606697-736bc78b37c3?auto=format&fit=crop&w=700&q=85',
-    referenceStyleName: 'Low Taper + Mullet Moderno',
-    preferredBarberChairId: 'chair-2',
-    lastUpdatedDate: '2026-11-29',
-    lastUpdatedBy: 'Starlin "La Mano" Almonte',
-  },
-  {
-    id: 'spec-4',
-    clientName: 'Carlos Rodríguez',
-    clientPhone: '+1 (570) 555-0148',
-    vipCode: 'VIP-PATRON-3412',
-    fadeType: 'Buzz Cut Imperial + High Skin Taper',
-    sideGuardNumber: 'Shaver #0 en patillas a #1.5 arriba uniforme',
-    topWorkStyle: 'Máquina Guía #2 uniforme contra dirección del grano',
-    lineupAndBeardStyle: 'Cerquillo Quirúrgico + Barba Completa Cuadrada',
-    specialNotes:
-      'Verifica simetría frontal con espejo doble. Prefiere aceite de argán en barba.',
-    referencePhotoUrl:
-      'https://images.unsplash.com/photo-1599351431202-1e0f0137899a?auto=format&fit=crop&w=700&q=85',
-    referenceStyleName: 'Buzz Cut + Skin Fade',
-    preferredBarberChairId: 'chair-4',
-    lastUpdatedDate: '2026-11-25',
-    lastUpdatedBy: 'Yandel "El Fino" Santana',
-  },
-];
-
-const INITIAL_BARBER_TIPS_1099: BarberDirectTipConfig1099[] = [
-  {
-    chairId: 'chair-1',
-    chairNumber: 1,
-    barberName: 'Kelvin "El Cirujano" Rosario',
-    nickname: 'El Cirujano',
-    cashAppTag: '$KelvinCirujano1099',
-    venmoHandle: '@Kelvin-Rosario-Barber',
-    zelleContact: 'kelvin.cirujano.pa@gmail.com · (570) 555-0111',
-  },
-  {
-    chairId: 'chair-2',
-    chairNumber: 2,
-    barberName: 'Starlin "La Mano" Almonte',
-    nickname: 'La Mano',
-    cashAppTag: '$StarlinLaManoPA',
-    venmoHandle: '@Starlin-Almonte-Cuts',
-    zelleContact: 'starlin.cuts.scranton@gmail.com · (570) 555-0122',
-  },
-  {
-    chairId: 'chair-3',
-    chairNumber: 3,
-    barberName: 'Wander "Navaja de Oro" Díaz',
-    nickname: 'Navaja de Oro',
-    cashAppTag: '$WanderNavajaOro',
-    venmoHandle: '@Wander-Diaz-Barber',
-    zelleContact: 'wander.navaja1099@gmail.com · (570) 555-0133',
-  },
-  {
-    chairId: 'chair-4',
-    chairNumber: 4,
-    barberName: 'Yandel "El Fino" Santana',
-    nickname: 'El Fino',
-    cashAppTag: '$YandelElFino570',
-    venmoHandle: '@Yandel-Santana-PA',
-    zelleContact: 'yandel.fino.barber@gmail.com · (570) 555-0144',
-  },
-  {
-    chairId: 'chair-5',
-    chairNumber: 5,
-    barberName: 'Joan "El Patrón" Guzmán',
-    nickname: 'El Patrón',
-    cashAppTag: '$JoanElPatron570',
-    venmoHandle: '@Joan-Guzman-Patron',
-    zelleContact: 'joan.patron.scranton@gmail.com · (570) 555-0155',
-  },
-];
-
-const FADE_OPTIONS = [
-  'Mid Skin Fade (Degradado Medio a Piel)',
-  'Low Taper Fade (Taper Bajo en Patillas y Nuca)',
-  'High Razor Fade (Degradado Alto con Navaja)',
-  'Burst Fade / Mullet Moderno',
-  'Drop Fade Anatómico (Caída tras la oreja)',
-  'Clásico a Tijera (Sin piel expuesta)',
-];
-
-const GUARD_OPTIONS = [
-  'Guía #0.5 abierta a #1.5 con cuchareo (C-Stroke)',
-  'Shaver #000 en base subiendo a guía #2 lateral',
-  'Guía #1 en laterales manteniendo volumen oscuro',
-  'Guía #1.5 a #3 desvanecido ejecutivo',
-  'Solo Tijera y Peine (Scissor Over Comb)',
-];
-
-const TOP_WORK_OPTIONS = [
-  'Tijera + Texturizado Crop (4 cm · Acabado Mate)',
-  'Pompadour Moderno (6 cm arriba · Pomada Brillo Medio)',
-  'Mullet Moderno con Textura a Navaja',
-  'Buzz Cut Guía #2 uniforme contra el grano',
-  'Rizos / Afro Esponja con Definición Natural',
-];
-
-const LINEUP_BEARD_OPTIONS = [
-  'Cerquillo Natural a Navaja + Barba Ducktail #2',
-  'Cerquillo Marcado + Barba Desvanecida a Navaja',
-  'Cerquillo Limpio + Candado Perfilado',
-  'Afeitado Completo con Toalla Caliente & Vapor',
-  'Solo Cerquillo Frontal (Sin Barba)',
-];
-
 /**
- * Generador SVG de Código QR Personal para Tarjeta de Fidelidad y Cobro Directo 1099
+ * Generador SVG real (ISO/IEC 18004) de Código QR Personal para Billetera VIP y Quick Scan.
+ * Legible directamente por cualquier cámara de móvil, tablet o laptop en los paneles Barbero y Admin.
  */
-const PersonalQrSvg: React.FC<{ code: string; size?: number }> = ({
-  code,
-  size = 116,
-}) => {
-  const matrix = useMemo(() => {
-    const n = 21;
-    const grid: boolean[][] = Array.from({ length: n }, () =>
-      Array(n).fill(false)
-    );
-    const addFinder = (r0: number, c0: number) => {
-      for (let r = 0; r < 7; r++) {
-        for (let c = 0; c < 7; c++) {
-          const edge = r === 0 || r === 6 || c === 0 || c === 6;
-          const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-          grid[r0 + r][c0 + c] = edge || center;
+const PersonalQrSvg: React.FC<{
+  code: string;
+  size?: number;
+  encodeAsLoyalty?: boolean;
+}> = ({ code, size = 108, encodeAsLoyalty = true }) => {
+  const qrData = useMemo(() => {
+    const payload = encodeAsLoyalty ? buildClientLoyaltyQrPayload(code) : code;
+    const qr = QRCode.create(payload, { errorCorrectionLevel: 'M' });
+    const count = qr.modules.size;
+    const cells: Array<{ x: number; y: number }> = [];
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (qr.modules.get(r, c)) {
+          cells.push({ x: c, y: r });
         }
       }
-    };
-    addFinder(0, 0);
-    addFinder(0, n - 7);
-    addFinder(n - 7, 0);
-
-    let seed = 5381;
-    for (let i = 0; i < code.length; i++) {
-      seed = (seed * 33) ^ code.charCodeAt(i);
     }
+    return { count, cells };
+  }, [code, encodeAsLoyalty]);
 
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        if (
-          (r < 8 && c < 8) ||
-          (r < 8 && c >= n - 8) ||
-          (r >= n - 8 && c < 8)
-        ) {
-          continue;
-        }
-        grid[r][c] = ((r * 19 + c * 29 + Math.abs(seed)) % 5) < 2;
-      }
-    }
-    return grid;
-  }, [code]);
+  const margin = 2;
+  const viewSize = qrData.count + margin * 2;
 
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 21 21"
-      className="rounded-2xl bg-white p-2.5 shadow-xl shrink-0"
+      viewBox={`0 0 ${viewSize} ${viewSize}`}
+      shapeRendering="crispEdges"
+      className="rounded-2xl bg-white shadow-xl shrink-0"
       role="img"
-      aria-label={`Código QR ${code}`}
+      aria-label={`Código QR escaneable ${code}`}
     >
-      {matrix.map((row, r) =>
-        row.map((cell, c) =>
-          cell ? (
-            <rect
-              key={`${r}-${c}`}
-              x={c}
-              y={r}
-              width={1}
-              height={1}
-              fill="#0B0B0D"
-            />
-          ) : null
-        )
-      )}
+      <rect width={viewSize} height={viewSize} fill="#FFFFFF" />
+      {qrData.cells.map((cell) => (
+        <rect
+          key={`${cell.y}-${cell.x}`}
+          x={cell.x + margin}
+          y={cell.y + margin}
+          width={1}
+          height={1}
+          fill="#0B0B0D"
+        />
+      ))}
     </svg>
   );
 };
 
 export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
+  brandName,
   chairs,
-  loyaltyPoints,
-  vipTierName,
-  vipDiscountLabel,
+  clients,
+  authenticatedClientId,
+  onAuthenticateClient,
+  onLogoutClient,
+  onRegisterNewClient,
+  onUpdateClient,
+  appointments = [],
   lastTryOnBooking,
-  selectedClientNameFromBarber,
-  isStaffAuthenticated,
-  staffRole,
-  assignedChairId,
-  onAdjustLoyaltyPoints,
-  initialSubSection,
+  focusTriggerNonce = 0,
 }) => {
-  const [specsDirectory, setSpecsDirectory] = useState<
-    ClientTechnicalHairSpec[]
-  >(() => {
-    try {
-      const saved = localStorage.getItem(
-        STORAGE_KEYS_1099.HAIR_SPECS_DIRECTORY
-      );
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return INITIAL_CLIENT_HAIR_SPECS;
-  });
+  // =========================================================================
+  // 1. ESTADO DE ACCESO PRIVADO (TELÉFONO + OTP WHATSAPP / AUTO-REGISTRO)
+  // =========================================================================
+  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
+  const [loginCountryCode, setLoginCountryCode] = useState<string>('1');
+  const [loginPhoneInput, setLoginPhoneInput] = useState<string>('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [pendingOtpState, setPendingOtpState] = useState<{
+    otpSessionId: string;
+    clientId: string;
+    clientName: string;
+    normalizedPhone: string;
+    otpCode: string;
+    expiresAt: number;
+    resendAvailableAt: number;
+    attemptsRemaining: number;
+  } | null>(null);
+  const [otpCodeInput, setOtpCodeInput] = useState<string>('');
+  const [otpToastVisible, setOtpToastVisible] = useState<boolean>(false);
+  const [otpCopied, setOtpCopied] = useState<boolean>(false);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
-  const [activeSpecId, setActiveSpecId] = useState<string>(() => {
-    try {
-      return (
-        localStorage.getItem(STORAGE_KEYS_1099.ACTIVE_CLIENT_SPEC_ID) || 'spec-1'
-      );
-    } catch {
-      return 'spec-1';
-    }
+  // Enfoque visual automático + scroll suave sobre la Ficha Técnica al acceder o escanear QR
+  const fichaTecnicaRef = useRef<HTMLElement | null>(null);
+  const [isFichaFocused, setIsFichaFocused] = useState<boolean>(false);
+
+  // Auto-registro rápido de cliente
+  const [regForm, setRegForm] = useState({
+    fullName: '',
+    countryCode: '1',
+    phone: '',
+    preferredBarberChairId: chairs[0]?.id || 'chair-1',
+    specialNotes: '',
   });
+  const [regError, setRegError] = useState<string | null>(null);
+
+  // =========================================================================
+  // 2. ESTADO INTERNO DE PERFIL AUTENTICADO (FICHA, CUPONES Y PROPINAS 1099)
+  // =========================================================================
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [couponFeedback, setCouponFeedback] = useState<string | null>(null);
 
   const [barberTipConfigs, setBarberTipConfigs] = useState<
     BarberDirectTipConfig1099[]
@@ -342,14 +218,48 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
     return INITIAL_BARBER_TIPS_1099;
   });
 
-  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
-  const [staffScannerOpen, setStaffScannerOpen] = useState(false);
-  const [scannerSearchQuery, setScannerSearchQuery] = useState('');
-  const [scannerFeedback, setScannerFeedback] = useState<string | null>(null);
+  // Escuchar actualizaciones de cuentas 1099 desde el panel del barbero
+  useEffect(() => {
+    const syncTips = () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEYS_1099.BARBER_TIPS_1099);
+        if (saved) setBarberTipConfigs(JSON.parse(saved));
+      } catch {}
+    };
+    window.addEventListener('barber-tips-1099-updated', syncTips);
+    window.addEventListener('storage', syncTips);
+    return () => {
+      window.removeEventListener('barber-tips-1099-updated', syncTips);
+      window.removeEventListener('storage', syncTips);
+    };
+  }, []);
 
-  // Estado Módulo 4: Propinas Digitales Directas 1099
+  const authenticatedClient = useMemo(
+    () => clients.find((c) => c.id === authenticatedClientId) || null,
+    [clients, authenticatedClientId]
+  );
+
+  // Sincronizar último Try-On IA si el cliente está autenticado
+  useEffect(() => {
+    if (!authenticatedClient || !lastTryOnBooking) return;
+    if (
+      authenticatedClient.referencePhotoUrl === lastTryOnBooking.imageUrl &&
+      authenticatedClient.referenceStyleName ===
+        `Try-On IA: ${lastTryOnBooking.styleName}`
+    ) {
+      return;
+    }
+    onUpdateClient({
+      ...authenticatedClient,
+      referencePhotoUrl: lastTryOnBooking.imageUrl,
+      referenceStyleName: `Try-On IA: ${lastTryOnBooking.styleName}`,
+      lastUpdatedDate: new Date().toISOString().slice(0, 10),
+    });
+  }, [lastTryOnBooking, authenticatedClient, onUpdateClient]);
+
+  // Estado del módulo de Propinas Directas 1099
   const [selectedTipChairId, setSelectedTipChairId] = useState<string>(
-    assignedChairId || chairs[0]?.id || 'chair-1'
+    authenticatedClient?.preferredBarberChairId || chairs[0]?.id || 'chair-1'
   );
   const [selectedTipAmount, setSelectedTipAmount] = useState<number>(10);
   const [customTipAmount, setCustomTipAmount] = useState<string>('');
@@ -357,142 +267,324 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
     'cashapp' | 'venmo' | 'zelle'
   >('cashapp');
   const [copiedHandle, setCopiedHandle] = useState(false);
-  const [editingBarberTipMethods, setEditingBarberTipMethods] = useState(false);
 
-  // Si un barbero seleccionó un cliente desde su fila o agenda, enfocar su ficha técnica
   useEffect(() => {
-    if (!selectedClientNameFromBarber) return;
-    const query = selectedClientNameFromBarber.toLowerCase();
-    const match = specsDirectory.find((s) =>
-      s.clientName.toLowerCase().includes(query)
-    );
-    if (match) {
-      setActiveSpecId(match.id);
+    if (authenticatedClient?.preferredBarberChairId) {
+      setSelectedTipChairId(authenticatedClient.preferredBarberChairId);
     }
-  }, [selectedClientNameFromBarber, specsDirectory]);
+  }, [authenticatedClient?.preferredBarberChairId]);
 
-  // Si el cliente acaba de generar un Try-On IA, sincronizarlo con su Ficha Técnica Capilar
+  // Reloj en vivo para vigencia (5 min) y enfriamiento de reenvío del OTP
   useEffect(() => {
-    if (!lastTryOnBooking) return;
-    setSpecsDirectory((prev) =>
-      prev.map((spec, idx) =>
-        idx === 0
-          ? {
-              ...spec,
-              referencePhotoUrl: lastTryOnBooking.imageUrl,
-              referenceStyleName: `Try-On IA: ${lastTryOnBooking.styleName}`,
-              lastUpdatedDate: new Date().toISOString().slice(0, 10),
-            }
-          : spec
-      )
-    );
-  }, [lastTryOnBooking]);
+    if (!pendingOtpState) return;
+    const interval = window.setInterval(() => {
+      setNowTick(Date.now());
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [pendingOtpState]);
 
+  // Aplicar focus visual + scroll suave a la Ficha Técnica al verificar OTP o recibir trigger de QR
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS_1099.HAIR_SPECS_DIRECTORY,
-        JSON.stringify(specsDirectory)
-      );
-    } catch {}
-  }, [specsDirectory]);
+    if (!authenticatedClient) return;
+    setIsFichaFocused(true);
+    const scrollTimer = window.setTimeout(() => {
+      fichaTecnicaRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 140);
+    const clearFocusTimer = window.setTimeout(() => {
+      setIsFichaFocused(false);
+    }, 3200);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearFocusTimer);
+    };
+  }, [authenticatedClient?.id, focusTriggerNonce]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS_1099.ACTIVE_CLIENT_SPEC_ID,
-        activeSpecId
-      );
-    } catch {}
-  }, [activeSpecId]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS_1099.BARBER_TIPS_1099,
-        JSON.stringify(barberTipConfigs)
-      );
-    } catch {}
-  }, [barberTipConfigs]);
-
-  const activeSpec = useMemo(
-    () =>
-      specsDirectory.find((s) => s.id === activeSpecId) || specsDirectory[0],
-    [specsDirectory, activeSpecId]
-  );
-
-  const handleUpdateActiveSpecField = (
-    field: keyof ClientTechnicalHairSpec,
-    value: string
-  ) => {
-    const editorLabel = isStaffAuthenticated
-      ? staffRole === 'admin'
-        ? 'AdminBarberia'
-        : chairs.find((c) => c.id === assignedChairId)?.barberName ||
-          'Barbero en Turno'
-      : 'Cliente (Móvil)';
-
-    setSpecsDirectory((prev) =>
-      prev.map((item) =>
-        item.id === activeSpec.id
-          ? {
-              ...item,
-              [field]: value,
-              lastUpdatedDate: new Date().toISOString().slice(0, 10),
-              lastUpdatedBy: editorLabel,
-            }
-          : item
-      )
-    );
+  const issueUniqueWhatsappOtp = (client: ClientTechnicalHairSpec) => {
+    const now = Date.now();
+    const otpCode = generateSecureSixDigitOtp();
+    setPendingOtpState({
+      otpSessionId: `otp-${now}-${Math.floor(Math.random() * 10000)}`,
+      clientId: client.id,
+      clientName: client.clientName,
+      normalizedPhone: client.normalizedPhone,
+      otpCode,
+      expiresAt: now + 5 * 60 * 1000,
+      resendAvailableAt: now + 20 * 1000,
+      attemptsRemaining: 5,
+    });
+    setNowTick(now);
+    setOtpCodeInput('');
+    setOtpCopied(false);
+    setOtpToastVisible(true);
   };
 
-  const handleSaveTechnicalSpec = (e: React.FormEvent) => {
+  // =========================================================================
+  // HANDLERS DE LOGIN OTP WHATSAPP & AUTO-REGISTRO
+  // =========================================================================
+  const handleValidatePhoneAndGenerateOtp = (e: React.FormEvent) => {
     e.preventDefault();
-    setSaveFeedback(
-      `✅ Ficha Técnica Capilar de ${activeSpec.clientName} guardada y sincronizada con los barberos.`
+    setLoginError(null);
+
+    const normalizedInput = normalizePhoneDigits(
+      loginPhoneInput,
+      loginCountryCode
     );
-    setTimeout(() => setSaveFeedback(null), 4000);
-  };
-
-  // Progreso hacia recompensas (500 pts y 1,000 pts)
-  const reward500ProgressPct = Math.min(
-    100,
-    Math.round((loyaltyPoints / 500) * 100)
-  );
-  const reward1000ProgressPct = Math.min(
-    100,
-    Math.round((loyaltyPoints / 1000) * 100)
-  );
-
-  const handleStaffPointAction = (
-    pointsDelta: number,
-    actionTitle: string,
-    codePrefix: string
-  ) => {
-    if (pointsDelta < 0 && loyaltyPoints < Math.abs(pointsDelta)) {
-      setScannerFeedback(
-        `⚠️ El cliente tiene ${loyaltyPoints} pts y necesita ${Math.abs(
-          pointsDelta
-        )} pts para este canje.`
+    if (normalizedInput.length < 8) {
+      setLoginError(
+        'Ingresa un número de WhatsApp válido (mínimo 8 dígitos).'
       );
       return;
     }
 
-    onAdjustLoyaltyPoints(
-      pointsDelta,
-      `${actionTitle} · Cliente: ${activeSpec.clientName}`,
-      `${codePrefix}-${Math.floor(1000 + Math.random() * 9000)}`
+    const foundClient = clients.find((c) =>
+      phonesMatch(c.normalizedPhone, normalizedInput)
     );
 
-    setScannerFeedback(
-      pointsDelta > 0
-        ? `✅ +${pointsDelta} pts acreditados a ${activeSpec.clientName} (${activeSpec.vipCode}).`
-        : `🎁 Premio canjeado (${pointsDelta} pts) aplicado a ${activeSpec.clientName}.`
-    );
-    setTimeout(() => setScannerFeedback(null), 4500);
+    if (!foundClient) {
+      setPendingOtpState(null);
+      setOtpToastVisible(false);
+      setLoginError(
+        'Este número aún no está registrado. Crea tu perfil rápido abajo o pídele a tu barbero que te registre en silla.'
+      );
+      return;
+    }
+
+    issueUniqueWhatsappOtp(foundClient);
   };
 
-  // Configuración del barbero seleccionado para Propinas Directas 1099
+  const handleResendUniqueOtp = () => {
+    if (!pendingOtpState) return;
+    if (Date.now() < pendingOtpState.resendAvailableAt) return;
+    const foundClient = clients.find((c) => c.id === pendingOtpState.clientId);
+    if (!foundClient) return;
+    setLoginError(null);
+    issueUniqueWhatsappOtp(foundClient);
+  };
+
+  const handleCopyOtpCode = () => {
+    if (!pendingOtpState) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(pendingOtpState.otpCode).catch(() => {});
+    }
+    setOtpCopied(true);
+    window.setTimeout(() => setOtpCopied(false), 2000);
+  };
+
+  const handleVerifyOtpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    if (!pendingOtpState) return;
+
+    if (Date.now() > pendingOtpState.expiresAt) {
+      setLoginError(
+        'El código OTP ha expirado. Solicita un nuevo código único por WhatsApp.'
+      );
+      setPendingOtpState(null);
+      setOtpToastVisible(false);
+      return;
+    }
+
+    const cleanedInput = otpCodeInput.replace(/[^\d]/g, '').trim();
+    if (cleanedInput !== pendingOtpState.otpCode) {
+      const nextAttempts = pendingOtpState.attemptsRemaining - 1;
+      if (nextAttempts <= 0) {
+        setPendingOtpState(null);
+        setOtpToastVisible(false);
+        setOtpCodeInput('');
+        setLoginError(
+          'Demasiados intentos fallidos. Por seguridad, solicita un nuevo código OTP.'
+        );
+      } else {
+        setPendingOtpState({
+          ...pendingOtpState,
+          attemptsRemaining: nextAttempts,
+        });
+        setLoginError(
+          `El código de 6 dígitos no coincide. Te quedan ${nextAttempts} intento${
+            nextAttempts === 1 ? '' : 's'
+          }.`
+        );
+      }
+      return;
+    }
+
+    const verifiedClientId = pendingOtpState.clientId;
+    setPendingOtpState(null);
+    setOtpToastVisible(false);
+    setOtpCodeInput('');
+    setLoginPhoneInput('');
+    setLoginError(null);
+    onAuthenticateClient(verifiedClientId);
+  };
+
+  const handleQuickSelfRegister = (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegError(null);
+
+    const cleanName = regForm.fullName.trim();
+    const normalizedPhone = normalizePhoneDigits(
+      regForm.phone,
+      regForm.countryCode
+    );
+
+    if (cleanName.length < 2) {
+      setRegError('Escribe tu nombre completo para crear tu ficha.');
+      return;
+    }
+    if (normalizedPhone.length < 8) {
+      setRegError('Ingresa un número de WhatsApp válido (mínimo 8 dígitos).');
+      return;
+    }
+
+    const duplicate = clients.find((c) =>
+      phonesMatch(c.normalizedPhone, normalizedPhone)
+    );
+    if (duplicate) {
+      setRegError(
+        'Este número ya está registrado en el sistema. Usa la pestaña "Iniciar Sesión" con tu código OTP de WhatsApp.'
+      );
+      return;
+    }
+
+    const prefixLabel =
+      regForm.countryCode.length > 1
+        ? `+1-${regForm.countryCode.slice(1)}`
+        : `+${regForm.countryCode}`;
+    const formattedPhone = `${prefixLabel} ${regForm.phone.trim()}`;
+
+    const newClient: ClientTechnicalHairSpec = {
+      id: `spec-${Date.now()}`,
+      clientName: cleanName,
+      clientPhone: formattedPhone,
+      normalizedPhone,
+      vipCode: `VIP-PATRON-${Math.floor(1000 + Math.random() * 9000)}`,
+      pointsBalance: 100, // Bono de bienvenida
+      fadeType: FADE_OPTIONS[0],
+      sideGuardNumber: GUARD_OPTIONS[0],
+      topWorkStyle: TOP_WORK_OPTIONS[0],
+      lineupAndBeardStyle: LINEUP_BEARD_OPTIONS[0],
+      specialNotes:
+        regForm.specialNotes.trim() ||
+        'Perfil creado por el cliente. Completar detalles exactos en próxima visita.',
+      referencePhotoUrl:
+        lastTryOnBooking?.imageUrl ||
+        'https://images.unsplash.com/photo-1622286342621-4bd786c2447c?auto=format&fit=crop&w=700&q=85',
+      referenceStyleName: lastTryOnBooking
+        ? `Try-On IA: ${lastTryOnBooking.styleName}`
+        : 'Mid Skin Fade · Referencia Inicial',
+      preferredBarberChairId: regForm.preferredBarberChairId,
+      lastUpdatedDate: new Date().toISOString().slice(0, 10),
+      lastUpdatedBy: 'Auto-Registro Cliente',
+      haircutHistory: [],
+      redeemedCoupons: [],
+    };
+
+    onRegisterNewClient(newClient);
+    onAuthenticateClient(newClient.id);
+    setRegForm({
+      fullName: '',
+      countryCode: '1',
+      phone: '',
+      preferredBarberChairId: chairs[0]?.id || 'chair-1',
+      specialNotes: '',
+    });
+  };
+
+  // =========================================================================
+  // HANDLERS DEL PERFIL PRIVADO AUTENTICADO
+  // =========================================================================
+  const handleUpdateOwnSpecField = (
+    field: keyof ClientTechnicalHairSpec,
+    value: string
+  ) => {
+    if (!authenticatedClient) return;
+    onUpdateClient({
+      ...authenticatedClient,
+      [field]: value,
+      lastUpdatedDate: new Date().toISOString().slice(0, 10),
+      lastUpdatedBy: `${authenticatedClient.clientName} (Móvil)`,
+    });
+  };
+
+  const handleSaveOwnSpec = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authenticatedClient) return;
+    setSaveFeedback(
+      '✅ Tu Ficha Técnica Capilar ha sido actualizada y sincronizada con tu barbero.'
+    );
+    setTimeout(() => setSaveFeedback(null), 4000);
+  };
+
+  const handleRedeemRewardCoupon = (
+    rewardTitle: string,
+    pointsCost: number
+  ) => {
+    if (!authenticatedClient) return;
+    if (authenticatedClient.pointsBalance < pointsCost) {
+      setCouponFeedback(
+        `Te faltan ${
+          pointsCost - authenticatedClient.pointsBalance
+        } pts para canjear "${rewardTitle}".`
+      );
+      setTimeout(() => setCouponFeedback(null), 4000);
+      return;
+    }
+
+    const couponCode = `CUP-PATRON-${Math.floor(1000 + Math.random() * 9000)}`;
+    const newCoupon: ClientRewardCoupon = {
+      id: `cpn-${Date.now()}`,
+      code: couponCode,
+      rewardTitle,
+      pointsCost,
+      redeemedAtDate: new Date().toISOString().slice(0, 10),
+      status: 'activo',
+    };
+
+    onUpdateClient({
+      ...authenticatedClient,
+      pointsBalance: authenticatedClient.pointsBalance - pointsCost,
+      redeemedCoupons: [newCoupon, ...(authenticatedClient.redeemedCoupons || [])],
+    });
+
+    setCouponFeedback(
+      `🎁 ¡Canje exitoso! Cupón ${couponCode} generado y listo para mostrar en silla.`
+    );
+    setTimeout(() => setCouponFeedback(null), 5000);
+  };
+
+  // Historial combinado: cortes guardados + citas del mismo teléfono/nombre
+  const combinedHaircutHistory = useMemo<ClientHaircutHistoryEntry[]>(() => {
+    if (!authenticatedClient) return [];
+    const baseHistory = authenticatedClient.haircutHistory || [];
+    const matchedAppointments: ClientHaircutHistoryEntry[] = appointments
+      .filter((apt) => {
+        const aptNormPhone = normalizePhoneDigits(apt.clientPhone);
+        const byPhone =
+          aptNormPhone.length >= 8 &&
+          phonesMatch(authenticatedClient.normalizedPhone, aptNormPhone);
+        const byName =
+          apt.clientName.trim().toLowerCase() ===
+          authenticatedClient.clientName.trim().toLowerCase();
+        return byPhone || byName;
+      })
+      .map((apt) => ({
+        id: `apt-hist-${apt.id}`,
+        date: apt.date,
+        serviceName: apt.serviceName,
+        barberName: apt.barberName,
+        priceUsd: apt.servicePrice,
+        tryOnPhotoUrl: apt.tryOnImageUrl,
+        notes: `Turno agendado (${apt.time} h)`,
+      }));
+
+    const merged = [...matchedAppointments, ...baseHistory];
+    return merged.sort((a, b) => b.date.localeCompare(a.date));
+  }, [authenticatedClient, appointments]);
+
+  // Propinas Directas 1099
   const activeBarberTipConfig = useMemo(() => {
     return (
       barberTipConfigs.find((b) => b.chairId === selectedTipChairId) ||
@@ -512,14 +604,18 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
     const cleanCashtag = activeBarberTipConfig.cashAppTag.replace(/^\$/, '');
     const cleanVenmo = activeBarberTipConfig.venmoHandle.replace(/^@/, '');
     if (selectedPaymentPlatform === 'cashapp') {
-      return `https://cash.app/$${cleanCashtag}/${effectiveTipUsd}`;
+      return `https://cash.app/$${encodeURIComponent(
+        cleanCashtag
+      )}/${effectiveTipUsd}`;
     }
     if (selectedPaymentPlatform === 'venmo') {
-      return `https://venmo.com/${cleanVenmo}?txn=pay&amount=${effectiveTipUsd}&note=${encodeURIComponent(
+      return `https://venmo.com/${encodeURIComponent(
+        cleanVenmo
+      )}?txn=pay&amount=${effectiveTipUsd}&note=${encodeURIComponent(
         `Propina 100% Directa 1099 - Corte de Cabello ($${effectiveTipUsd})`
       )}`;
     }
-    return `https://www.zellepay.com/`;
+    return 'https://www.zellepay.com/';
   }, [activeBarberTipConfig, selectedPaymentPlatform, effectiveTipUsd]);
 
   const activePlatformHandle =
@@ -537,59 +633,504 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
     setTimeout(() => setCopiedHandle(false), 2500);
   };
 
-  const handleUpdateBarberTipConfig = (
-    field: 'cashAppTag' | 'venmoHandle' | 'zelleContact',
-    value: string
-  ) => {
-    setBarberTipConfigs((prev) =>
-      prev.map((cfg) =>
-        cfg.chairId === activeBarberTipConfig.chairId
-          ? { ...cfg, [field]: value }
-          : cfg
-      )
+  // =========================================================================
+  // RENDER A: BLOQUEO DE PRIVACIDAD (VISITANTE SIN SESIÓN ACTIVA)
+  // =========================================================================
+  if (!authenticatedClient) {
+    const whatsappOtpHref = pendingOtpState
+      ? `https://wa.me/${pendingOtpState.normalizedPhone}?text=${encodeURIComponent(
+          `Tu codigo de acceso a ${brandName} es: ${pendingOtpState.otpCode}`
+        )}`
+      : '#';
+
+    const otpRemainingSec = pendingOtpState
+      ? Math.max(0, Math.ceil((pendingOtpState.expiresAt - nowTick) / 1000))
+      : 0;
+    const otpMins = Math.floor(otpRemainingSec / 60);
+    const otpSecs = String(otpRemainingSec % 60).padStart(2, '0');
+    const resendWaitSec = pendingOtpState
+      ? Math.max(
+          0,
+          Math.ceil((pendingOtpState.resendAvailableAt - nowTick) / 1000)
+        )
+      : 0;
+
+    return (
+      <>
+        {/* Notificación UI flotante simulando llegada de mensaje WhatsApp con OTP único */}
+        {pendingOtpState && otpToastVisible && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed top-20 right-4 left-4 sm:left-auto z-50 sm:w-full sm:max-w-sm bg-[#16161A] border-2 border-[#22C55E] rounded-2xl p-4 shadow-[0_12px_40px_rgba(34,197,94,0.28)] space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-full bg-[#22C55E] text-[#0B0B0D] flex items-center justify-center shrink-0">
+                  <MessageSquare className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-[11px] font-mono-tabular font-bold text-[#22C55E] uppercase">
+                    WhatsApp · {brandName}
+                  </div>
+                  <div className="text-[10px] text-[#A1A1AA]">
+                    Notificación simulada · Ahora mismo
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOtpToastVisible(false)}
+                aria-label="Cerrar notificación OTP"
+                className="w-7 h-7 rounded-lg bg-[#0B0B0D] border border-[#26262E] text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#F4F4F6] leading-relaxed">
+              Hola <strong>{pendingOtpState.clientName}</strong>, tu código único de acceso a tu Ficha Capilar Privada es:
+            </p>
+
+            <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#0B0B0D] border border-[#D9A05B]/50">
+              <span className="font-mono-tabular text-xl font-bold tracking-[0.28em] text-[#D9A05B] pl-1">
+                {pendingOtpState.otpCode}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyOtpCode}
+                className="min-h-[36px] px-3 py-1 rounded-lg bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                {otpCopied ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copiar</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="text-[10px] font-mono-tabular text-[#A1A1AA] flex items-center justify-between">
+              <span>Válido por {otpMins}:{otpSecs} min</span>
+              <span>Un solo uso</span>
+            </div>
+          </div>
+        )}
+
+        <section className="max-w-2xl mx-auto bg-[#16161A] border border-[#26262E] rounded-3xl p-5 sm:p-8 shadow-2xl space-y-6">
+        <div className="text-center space-y-2 pb-5 border-b border-[#26262E]">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#D9A05B]/15 border border-[#D9A05B]/40 text-[#D9A05B] text-xs font-mono-tabular font-bold">
+            <Lock className="w-3.5 h-3.5" />
+            <span>ACCESO PRIVADO DE CLIENTES · VERIFICACIÓN WHATSAPP OTP</span>
+          </div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6]">
+            Mi Ficha Capilar, Puntos VIP &amp; Historial
+          </h1>
+          <p className="text-xs sm:text-sm text-[#A1A1AA] max-w-lg mx-auto">
+            Para proteger tu privacidad, tu ficha técnica, historial de cortes y billetera de puntos solo son visibles tras verificar tu número de WhatsApp.
+          </p>
+        </div>
+
+        {/* Selector de Pestaña: Iniciar Sesión vs Auto-Registro Rápido */}
+        <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
+          <button
+            type="button"
+            onClick={() => {
+              setAuthTab('login');
+              setRegError(null);
+            }}
+            className={`min-h-[48px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-all ${
+              authTab === 'login'
+                ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-md'
+                : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
+            }`}
+          >
+            <KeyRound className="w-4 h-4 shrink-0" />
+            <span>Iniciar Sesión (OTP)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAuthTab('register');
+              setLoginError(null);
+            }}
+            className={`min-h-[48px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-all ${
+              authTab === 'register'
+                ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-md'
+                : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
+            }`}
+          >
+            <UserPlus className="w-4 h-4 shrink-0" />
+            <span>Crear Mi Perfil Rápido</span>
+          </button>
+        </div>
+
+        {/* OPCIÓN 1: INICIAR SESIÓN (CLIENTE REGISTRADO CON OTP WHATSAPP) */}
+        {authTab === 'login' && (
+          <div className="space-y-5">
+            {loginError && (
+              <div
+                role="alert"
+                className="p-4 rounded-2xl bg-[#ef4444]/10 border border-[#ef4444]/40 text-xs sm:text-sm text-[#fca5a5] space-y-2.5"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#ef4444]" />
+                  <span>{loginError}</span>
+                </div>
+                {loginError.includes('aún no está registrado') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRegForm((prev) => ({
+                        ...prev,
+                        countryCode: loginCountryCode,
+                        phone: loginPhoneInput,
+                      }));
+                      setAuthTab('register');
+                      setLoginError(null);
+                    }}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-[#D9A05B] text-[#0B0B0D] text-xs font-bold cursor-pointer"
+                  >
+                    Crear Mi Perfil Rápido Ahora →
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!pendingOtpState ? (
+              <form
+                onSubmit={handleValidatePhoneAndGenerateOtp}
+                className="space-y-4"
+              >
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-[#F4F4F6]">
+                    Paso 1 · Ingresa tu Teléfono Registrado (WhatsApp)
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <select
+                      aria-label="Código de país"
+                      value={loginCountryCode}
+                      onChange={(e) => setLoginCountryCode(e.target.value)}
+                      className="sm:col-span-5 min-h-[50px] px-3 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#26262E] text-xs sm:text-sm font-mono-tabular text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                    >
+                      {COUNTRY_CODES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="tel"
+                      required
+                      autoComplete="tel"
+                      placeholder="Ej. 570 555 0164"
+                      value={loginPhoneInput}
+                      onChange={(e) => setLoginPhoneInput(e.target.value)}
+                      className="sm:col-span-7 min-h-[50px] px-4 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#26262E] text-sm font-mono-tabular text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full min-h-[52px] px-5 py-3 rounded-2xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] font-bold text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg transition-colors"
+                >
+                  <Phone className="w-4 h-4" />
+                  <span>Continuar y Generar Código WhatsApp</span>
+                </button>
+              </form>
+            ) : (
+              <div className="space-y-5">
+                <div className="p-4 sm:p-5 rounded-2xl bg-[#0B0B0D] border border-[#22C55E]/50 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-mono-tabular uppercase font-bold text-[#22C55E]">
+                      PASO 2 · CÓDIGO OTP DE 6 DÍGITOS GENERADO
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingOtpState(null);
+                        setOtpCodeInput('');
+                        setLoginError(null);
+                      }}
+                      className="text-xs text-[#A1A1AA] hover:text-[#F4F4F6] underline cursor-pointer"
+                    >
+                      Cambiar número
+                    </button>
+                  </div>
+
+                  <p className="text-xs text-[#E4E4E7]">
+                    Hemos encontrado tu cuenta registrada. Toca el botón verde para recibir tu código de verificación en WhatsApp e ingrésalo abajo:
+                  </p>
+
+                  <a
+                    href={whatsappOtpHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#0B0B0D] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg transition-colors"
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                    <span>📲 Recibir Código por WhatsApp</span>
+                  </a>
+
+                  {/* Notificación de simulación WhatsApp + temporizador y reenvío */}
+                  <div className="p-3 rounded-xl bg-[#16161A] border border-dashed border-[#D9A05B]/50 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[#A1A1AA]">
+                        Simulación de envío WhatsApp (expira en{' '}
+                        <strong className="font-mono-tabular text-[#F4F4F6]">
+                          {otpMins}:{otpSecs}
+                        </strong>
+                        ):
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2.5 py-1 rounded-lg bg-[#D9A05B]/15 border border-[#D9A05B]/40 font-mono-tabular font-bold text-[#D9A05B] tracking-widest">
+                          {pendingOtpState.otpCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCopyOtpCode}
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#0B0B0D] border border-[#26262E] hover:border-[#D9A05B] text-[11px] font-bold text-[#F4F4F6] cursor-pointer"
+                        >
+                          {otpCopied ? 'Copiado' : 'Copiar'}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#26262E]/70">
+                      <span className="text-[11px] text-[#A1A1AA]">
+                        Intentos restantes: {pendingOtpState.attemptsRemaining}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={resendWaitSec > 0}
+                        onClick={handleResendUniqueOtp}
+                        className="text-[11px] font-bold text-[#D9A05B] hover:underline disabled:text-[#71717A] disabled:no-underline flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>
+                          {resendWaitSec > 0
+                            ? `Reenviar código en ${resendWaitSec}s`
+                            : 'Generar nuevo código OTP'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <form onSubmit={handleVerifyOtpSubmit} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                      Ingresa tu Código de Verificación de 6 Dígitos
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      placeholder="000000"
+                      value={otpCodeInput}
+                      onChange={(e) =>
+                        setOtpCodeInput(e.target.value.replace(/[^\d]/g, ''))
+                      }
+                      className="w-full min-h-[54px] px-4 py-3 rounded-xl bg-[#0B0B0D] border-2 border-[#D9A05B] text-center font-mono-tabular text-2xl tracking-[0.4em] font-bold text-[#F4F4F6] focus:outline-none"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full min-h-[52px] px-5 py-3 rounded-2xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] font-bold text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg transition-colors"
+                  >
+                    <ShieldCheck className="w-5 h-5" />
+                    <span>Verificar Código y Entrar a Mi Ficha</span>
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* OPCIÓN 2: AUTO-REGISTRO RÁPIDO DE CLIENTE */}
+        {authTab === 'register' && (
+          <form onSubmit={handleQuickSelfRegister} className="space-y-4">
+            {regError && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-xl bg-[#ef4444]/10 border border-[#ef4444]/40 text-xs text-[#fca5a5]"
+              >
+                {regError}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                Nombre Completo *
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="Ej. Luis Miguel Marte"
+                value={regForm.fullName}
+                onChange={(e) =>
+                  setRegForm({ ...regForm, fullName: e.target.value })
+                }
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#26262E] text-sm text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                Teléfono WhatsApp (Tu llave única de acceso) *
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <select
+                  aria-label="Código de país para registro"
+                  value={regForm.countryCode}
+                  onChange={(e) =>
+                    setRegForm({ ...regForm, countryCode: e.target.value })
+                  }
+                  className="sm:col-span-5 min-h-[48px] px-3 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#26262E] text-xs sm:text-sm font-mono-tabular text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                >
+                  {COUNTRY_CODES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="tel"
+                  required
+                  placeholder="Ej. 570 555 0199"
+                  value={regForm.phone}
+                  onChange={(e) =>
+                    setRegForm({ ...regForm, phone: e.target.value })
+                  }
+                  className="sm:col-span-7 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#26262E] text-sm font-mono-tabular text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                Barbero Habitual
+              </label>
+              <select
+                value={regForm.preferredBarberChairId}
+                onChange={(e) =>
+                  setRegForm({
+                    ...regForm,
+                    preferredBarberChairId: e.target.value,
+                  })
+                }
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#26262E] text-sm text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+              >
+                {chairs.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Silla #0{c.number} · {c.barberName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                Notas de Corte Opcionales (Degradado, remolinos o piel sensible)
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Ej. Mid Skin Fade con guía #0.5 lateral y cerquillo natural..."
+                value={regForm.specialNotes}
+                onChange={(e) =>
+                  setRegForm({ ...regForm, specialNotes: e.target.value })
+                }
+                className="w-full p-3.5 rounded-xl bg-[#0B0B0D] border border-[#26262E] text-xs sm:text-sm text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full min-h-[52px] px-5 py-3 rounded-2xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] font-bold text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg transition-colors"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>Crear Mi Perfil (+100 pts de Bienvenida) y Entrar</span>
+            </button>
+          </form>
+        )}
+      </section>
+      </>
     );
-  };
+  }
+
+  // =========================================================================
+  // RENDER B: VISTA PRIVADA DEL CLIENTE AUTENTICADO (SOLO SU PROPIO PERFIL)
+  // =========================================================================
+  const clientVip = getClientVipLevel(authenticatedClient.pointsBalance);
+  const safeRefPhoto = isSafeImageUrl(authenticatedClient.referencePhotoUrl)
+    ? authenticatedClient.referencePhotoUrl
+    : 'https://images.unsplash.com/photo-1622286342621-4bd786c2447c?auto=format&fit=crop&w=700&q=85';
 
   return (
     <div className="space-y-8">
+      {/* BARRA DE SESIÓN PRIVADA DEL CLIENTE + BOTÓN CERRAR SESIÓN */}
+      <section className="bg-[#16161A] border border-[#D9A05B]/50 rounded-3xl p-4 sm:p-6 shadow-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] text-xs font-mono-tabular font-bold">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>SESIÓN PRIVADA VERIFICADA · {authenticatedClient.vipCode}</span>
+          </div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6]">
+            Bienvenido, {authenticatedClient.clientName}
+          </h1>
+          <p className="text-xs font-mono-tabular text-[#A1A1AA]">
+            WhatsApp: {authenticatedClient.clientPhone} · Nivel{' '}
+            <strong className="text-[#D9A05B]">{clientVip.name}</strong> (
+            {authenticatedClient.pointsBalance} pts)
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onLogoutClient}
+          className="self-start sm:self-center min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#26262E] hover:border-[#ef4444] text-xs sm:text-sm font-bold text-[#F4F4F6] hover:text-[#ef4444] flex items-center gap-2 cursor-pointer transition-colors shrink-0"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>Cerrar Sesión</span>
+        </button>
+      </section>
+
       {/* =====================================================================
-          MÓDULO 2: PERFIL CAPILAR DEL CLIENTE ("MI FICHA TÉCNICA DE CORTE")
+          1. MI FICHA TÉCNICA & REFERENCIA VISUAL (SOLO DEL CLIENTE EN SESIÓN)
          ===================================================================== */}
       <section
         id="modulo-ficha-capilar"
-        className="bg-[#16161A] border border-[#26262E] rounded-3xl p-4 sm:p-6 md:p-8 shadow-2xl space-y-6"
+        ref={fichaTecnicaRef}
+        tabIndex={-1}
+        className={`bg-[#16161A] rounded-3xl p-4 sm:p-6 md:p-8 shadow-2xl space-y-6 transition-all duration-500 outline-none ${
+          isFichaFocused
+            ? 'border-2 border-[#D9A05B] ring-2 ring-[#D9A05B]/50 shadow-[0_0_34px_rgba(217,160,91,0.28)]'
+            : 'border border-[#26262E]'
+        }`}
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-[#26262E]">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#D9A05B]/15 border border-[#D9A05B]/40 text-[#D9A05B] text-xs font-mono-tabular">
+        <div className="pb-4 border-b border-[#26262E] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-bold flex items-center gap-1.5">
               <Scissors className="w-3.5 h-3.5" />
-              <span>MEMORIA TÉCNICA DE CORTE · CLIENTE &amp; BARBERO</span>
-            </div>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6]">
-              Mi Perfil Capilar &amp; Ficha Técnica de Corte
+              <span>1. MI FICHA TÉCNICA &amp; REFERENCIA VISUAL</span>
+            </span>
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6] mt-1">
+              Especificaciones Exactas de Mi Corte
             </h2>
-            <p className="text-xs sm:text-sm text-[#A1A1AA]">
-              Tus especificaciones exactas de degradado, número de guía, textura superior, cerquillo y notas de piel para que tu barbero ejecute tu corte con precisión quirúrgica sin preguntar desde cero.
-            </p>
           </div>
-
-          {/* Selector de Cliente (Permite al Barbero o Cliente alternar fichas en 1 toque) */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
-            <label className="text-xs font-mono-tabular text-[#A1A1AA]">
-              Ficha Activa:
-            </label>
-            <select
-              value={activeSpec.id}
-              onChange={(e) => setActiveSpecId(e.target.value)}
-              className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#D9A05B] text-xs sm:text-sm font-bold text-[#F4F4F6] focus:outline-none"
-            >
-              {specsDirectory.map((spec) => (
-                <option key={spec.id} value={spec.id}>
-                  {spec.clientName} ({spec.vipCode})
-                </option>
-              ))}
-            </select>
-          </div>
+          {isFichaFocused && (
+            <span className="px-3 py-1 rounded-lg bg-[#D9A05B]/15 border border-[#D9A05B] text-[11px] font-mono-tabular font-bold text-[#D9A05B] animate-pulse">
+              FICHA VERIFICADA ENFOCADA
+            </span>
+          )}
         </div>
 
         {saveFeedback && (
@@ -600,64 +1141,64 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Columna Izquierda (4 cols): Foto Guardada de su Último Try-On IA o Corte Real */}
+          {/* Foto de Referencia Guardada */}
           <div className="lg:col-span-4 bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-4 space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-mono-tabular uppercase text-[#D9A05B] font-bold flex items-center gap-1.5">
                 <Camera className="w-3.5 h-3.5" />
-                <span>REFERENCIA VISUAL GUARDADA</span>
+                <span>MI FOTO DE REFERENCIA</span>
               </span>
               <span className="px-2 py-0.5 rounded bg-[#16161A] border border-[#26262E] text-[10px] font-mono-tabular text-[#22C55E]">
-                Activa
+                Guardada
               </span>
             </div>
 
             <div className="relative aspect-[3/4] w-full rounded-2xl overflow-hidden border border-[#26262E] bg-[#16161A]">
               <img
-                src={activeSpec.referencePhotoUrl}
-                alt={activeSpec.referenceStyleName}
+                src={safeRefPhoto}
+                alt={authenticatedClient.referenceStyleName}
                 className="w-full h-full object-cover"
               />
               <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-black/90 via-black/65 to-transparent">
                 <div className="text-[10px] font-mono-tabular uppercase text-[#D9A05B]">
-                  ÚLTIMO ESTILO VINCULADO
+                  ESTILO DE REFERENCIA
                 </div>
                 <div className="text-sm font-bold text-[#F4F4F6]">
-                  {activeSpec.referenceStyleName}
+                  {authenticatedClient.referenceStyleName}
                 </div>
               </div>
             </div>
 
             <div className="p-3 rounded-xl bg-[#16161A] border border-[#26262E] text-[11px] text-[#A1A1AA] space-y-1">
               <div className="flex justify-between">
-                <span>Última actualización:</span>
+                <span>Actualizada:</span>
                 <strong className="text-[#F4F4F6] font-mono-tabular">
-                  {activeSpec.lastUpdatedDate}
+                  {authenticatedClient.lastUpdatedDate}
                 </strong>
               </div>
               <div className="flex justify-between">
                 <span>Validado por:</span>
                 <strong className="text-[#D9A05B]">
-                  {activeSpec.lastUpdatedBy}
+                  {authenticatedClient.lastUpdatedBy}
                 </strong>
               </div>
             </div>
           </div>
 
-          {/* Columna Derecha (8 cols): Especificaciones Técnicas Exactas del Corte */}
+          {/* Formulario de Medidas Exactas */}
           <form
-            onSubmit={handleSaveTechnicalSpec}
+            onSubmit={handleSaveOwnSpec}
             className="lg:col-span-8 bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-5 sm:p-6 space-y-4"
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-[#D9A05B] mb-1.5">
-                  1. Tipo de Degradado (Fade / Taper)
+                  Tipo de Degradado (Fade / Taper)
                 </label>
                 <select
-                  value={activeSpec.fadeType}
+                  value={authenticatedClient.fadeType}
                   onChange={(e) =>
-                    handleUpdateActiveSpecField('fadeType', e.target.value)
+                    handleUpdateOwnSpecField('fadeType', e.target.value)
                   }
                   className="w-full min-h-[48px] px-3.5 py-2.5 text-xs sm:text-sm bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
                 >
@@ -671,15 +1212,12 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-[#D9A05B] mb-1.5">
-                  2. Número de Guía / Peine Lateral
+                  Número de Guía / Peine Lateral
                 </label>
                 <select
-                  value={activeSpec.sideGuardNumber}
+                  value={authenticatedClient.sideGuardNumber}
                   onChange={(e) =>
-                    handleUpdateActiveSpecField(
-                      'sideGuardNumber',
-                      e.target.value
-                    )
+                    handleUpdateOwnSpecField('sideGuardNumber', e.target.value)
                   }
                   className="w-full min-h-[48px] px-3.5 py-2.5 text-xs sm:text-sm bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
                 >
@@ -693,12 +1231,12 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-[#D9A05B] mb-1.5">
-                  3. Trabajo Superior (Tijera / Textura)
+                  Trabajo Superior (Tijera / Textura)
                 </label>
                 <select
-                  value={activeSpec.topWorkStyle}
+                  value={authenticatedClient.topWorkStyle}
                   onChange={(e) =>
-                    handleUpdateActiveSpecField('topWorkStyle', e.target.value)
+                    handleUpdateOwnSpecField('topWorkStyle', e.target.value)
                   }
                   className="w-full min-h-[48px] px-3.5 py-2.5 text-xs sm:text-sm bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
                 >
@@ -712,12 +1250,12 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-[#D9A05B] mb-1.5">
-                  4. Estilo de Cerquillo &amp; Barba
+                  Estilo de Cerquillo &amp; Barba
                 </label>
                 <select
-                  value={activeSpec.lineupAndBeardStyle}
+                  value={authenticatedClient.lineupAndBeardStyle}
                   onChange={(e) =>
-                    handleUpdateActiveSpecField(
+                    handleUpdateOwnSpecField(
                       'lineupAndBeardStyle',
                       e.target.value
                     )
@@ -735,15 +1273,14 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-[#D9A05B] mb-1.5">
-                5. Notas Especiales (Remolinos, Cicatrices, Piel Sensible o Producto Preferido)
+                Notas Especiales (Remolinos, piel sensible, producto preferido)
               </label>
               <textarea
                 rows={3}
-                value={activeSpec.specialNotes}
+                value={authenticatedClient.specialNotes}
                 onChange={(e) =>
-                  handleUpdateActiveSpecField('specialNotes', e.target.value)
+                  handleUpdateOwnSpecField('specialNotes', e.target.value)
                 }
-                placeholder="Ej. Remolino en coronilla derecha, piel sensible en el cuello, usar aftershave sin alcohol..."
                 className="w-full p-3.5 text-xs sm:text-sm bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
               />
             </div>
@@ -752,8 +1289,9 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
               <div className="text-xs text-[#A1A1AA]">
                 Barbero habitual:{' '}
                 <strong className="text-[#F4F4F6]">
-                  {chairs.find((c) => c.id === activeSpec.preferredBarberChairId)
-                    ?.barberName || chairs[0]?.barberName}
+                  {chairs.find(
+                    (c) => c.id === authenticatedClient.preferredBarberChairId
+                  )?.barberName || chairs[0]?.barberName}
                 </strong>
               </div>
 
@@ -762,7 +1300,7 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
                 className="min-h-[48px] px-6 py-3 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg transition-colors"
               >
                 <Save className="w-4 h-4" />
-                <span>Guardar Ficha Técnica Capilar</span>
+                <span>Actualizar Mis Notas de Corte</span>
               </button>
             </div>
           </form>
@@ -770,261 +1308,250 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
       </section>
 
       {/* =====================================================================
-          MÓDULO 3: TARJETA DIGITAL DE FIDELIDAD QR & ESCÁNER DE PUNTOS
-          + MÓDULO 4: PROPINAS DIGITALES DIRECTAS AL BARBERO (100% 1099)
+          2. MI HISTORIAL DE CORTES (LISTA CRONOLÓGICA)
+         ===================================================================== */}
+      <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-4 sm:p-6 md:p-8 shadow-2xl space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#26262E]">
+          <div>
+            <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-bold flex items-center gap-1.5">
+              <History className="w-3.5 h-3.5" />
+              <span>2. MI HISTORIAL DE CORTES</span>
+            </span>
+            <h2 className="font-display text-2xl font-bold text-[#F4F4F6] mt-1">
+              Registro Cronológico de Visitas ({combinedHaircutHistory.length})
+            </h2>
+          </div>
+        </div>
+
+        {combinedHaircutHistory.length === 0 ? (
+          <div className="p-8 rounded-2xl bg-[#0B0B0D] border border-[#26262E] text-center space-y-1.5">
+            <div className="text-sm font-bold text-[#F4F4F6]">
+              Aún no tienes cortes registrados en tu historial
+            </div>
+            <p className="text-xs text-[#A1A1AA]">
+              Cada reserva o corte completado en la barbería aparecerá aquí automáticamente con la fecha, servicio, barbero y tu foto Try-On IA.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {combinedHaircutHistory.map((item) => (
+              <article
+                key={item.id}
+                className="p-4 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-start justify-between gap-3.5"
+              >
+                <div className="space-y-1.5 min-w-0">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#16161A] border border-[#26262E] font-mono-tabular text-[11px] text-[#D9A05B] font-bold">
+                    <Calendar className="w-3 h-3" />
+                    <span>{item.date}</span>
+                  </div>
+                  <h3 className="text-sm font-bold text-[#F4F4F6]">
+                    {item.serviceName}
+                  </h3>
+                  <div className="text-xs text-[#A1A1AA]">
+                    Barbero:{' '}
+                    <strong className="text-[#F4F4F6]">{item.barberName}</strong>
+                  </div>
+                  <div className="font-mono-tabular text-sm font-bold text-[#22C55E]">
+                    ${item.priceUsd} USD
+                  </div>
+                  {item.notes && (
+                    <p className="text-[11px] text-[#A1A1AA] line-clamp-2">
+                      {item.notes}
+                    </p>
+                  )}
+                </div>
+
+                {isSafeImageUrl(item.tryOnPhotoUrl) && (
+                  <div className="shrink-0 text-center">
+                    <img
+                      src={item.tryOnPhotoUrl}
+                      alt={`Resultado ${item.serviceName}`}
+                      className="w-16 h-20 rounded-xl object-cover border border-[#D9A05B]/60"
+                    />
+                    <span className="inline-flex items-center gap-0.5 text-[9px] font-mono-tabular text-[#D9A05B] mt-1">
+                      <Sparkles className="w-2.5 h-2.5" />
+                      Try-On
+                    </span>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* =====================================================================
+          3. BILLETERA DE PUNTOS & CANJE DE CUPONES + 4. PROPINA DIRECTA 1099
          ===================================================================== */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* MÓDULO 3 (6 cols): Tarjeta Digital de Fidelidad con QR Personal */}
+        {/* 3. Billetera de Puntos, Código QR y Catálogo de Canje */}
         <section className="lg:col-span-6 bg-[#16161A] border border-[#26262E] rounded-3xl p-4 sm:p-6 md:p-8 shadow-2xl space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#26262E]">
-            <div>
-              <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-bold">
-                CLUB EL PATRÓN VIP · NIVEL {vipTierName.toUpperCase()}
-              </span>
-              <h3 className="font-display text-2xl font-bold text-[#F4F4F6] mt-0.5">
-                Tarjeta Digital de Fidelidad &amp; QR
-              </h3>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setStaffScannerOpen((prev) => !prev)}
-              className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#D9A05B] text-[#D9A05B] hover:bg-[#D9A05B] hover:text-[#0B0B0D] text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors"
-            >
-              <ScanLine className="w-4 h-4" />
-              <span>⭐ Sumar / Canjear Puntos</span>
-            </button>
+          <div className="pb-4 border-b border-[#26262E]">
+            <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-bold">
+              3. BILLETERA DE PUNTOS &amp; RECOMPENSAS VIP
+            </span>
+            <h3 className="font-display text-2xl font-bold text-[#F4F4F6] mt-0.5">
+              Mi Tarjeta Digital QR &amp; Canje Directo
+            </h3>
           </div>
 
-          {/* Tarjeta VIP estilo Apple Wallet / Passbook */}
-          <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-br from-[#0B0B0D] via-[#18181F] to-[#D9A05B]/25 border-2 border-[#D9A05B] shadow-[0_0_30px_rgba(217,160,91,0.18)] space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular text-xs font-bold">
-                  <Crown className="w-3.5 h-3.5" />
-                  <span>MIEMBRO {vipTierName.toUpperCase()} · {vipDiscountLabel}</span>
-                </div>
-                <div className="font-display text-2xl font-bold text-[#F4F4F6]">
-                  {activeSpec.clientName}
-                </div>
-                <div className="font-mono-tabular text-xs text-[#D9A05B]">
-                  ID QR: {activeSpec.vipCode}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-4">
-                <div className="text-right">
-                  <div className="text-[10px] font-mono-tabular uppercase text-[#A1A1AA]">
-                    BALANCE ACTUAL
-                  </div>
-                  <div className="font-mono-tabular text-3xl font-bold text-[#D9A05B]">
-                    {loyaltyPoints} <span className="text-sm">PTS</span>
-                  </div>
-                </div>
-                <PersonalQrSvg code={activeSpec.vipCode} size={100} />
-              </div>
-            </div>
-
-            {/* Barras de Progreso hacia Premios */}
-            <div className="space-y-3 pt-3 border-t border-[#26262E]">
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span className="font-semibold text-[#F4F4F6]">
-                    🎁 Premio 1: Cerquillo o Mascarilla Negra Gratis (500 pts)
-                  </span>
-                  <span className="font-mono-tabular font-bold text-[#22C55E]">
-                    {loyaltyPoints >= 500
-                      ? '¡LISTO PARA CANJEAR!'
-                      : `${loyaltyPoints}/500 pts`}
-                  </span>
-                </div>
-                <div className="h-2.5 w-full rounded-full bg-[#0B0B0D] overflow-hidden border border-[#26262E]">
-                  <div
-                    className="h-full bg-[#22C55E] transition-all duration-500"
-                    style={{ width: `${reward500ProgressPct}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span className="font-semibold text-[#F4F4F6]">
-                    👑 Premio Mayor: Corte Clásico Gratis (1,000 pts)
-                  </span>
-                  <span className="font-mono-tabular font-bold text-[#D9A05B]">
-                    {loyaltyPoints >= 1000
-                      ? '¡CORTE GRATIS DISPONIBLE!'
-                      : `${loyaltyPoints}/1,000 pts`}
-                  </span>
-                </div>
-                <div className="h-2.5 w-full rounded-full bg-[#0B0B0D] overflow-hidden border border-[#26262E]">
-                  <div
-                    className="h-full bg-[#D9A05B] transition-all duration-500"
-                    style={{ width: `${reward1000ProgressPct}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Reglas de Acumulación Automática */}
-            <div className="grid grid-cols-3 gap-2 pt-2 text-center">
-              <div className="p-2.5 rounded-xl bg-[#0B0B0D]/80 border border-[#26262E]">
-                <div className="font-mono-tabular text-sm font-bold text-[#22C55E]">
-                  +100 pts
-                </div>
-                <div className="text-[10px] text-[#A1A1AA]">Por Corte</div>
-              </div>
-              <div className="p-2.5 rounded-xl bg-[#0B0B0D]/80 border border-[#26262E]">
-                <div className="font-mono-tabular text-sm font-bold text-[#D9A05B]">
-                  +150 pts
-                </div>
-                <div className="text-[10px] text-[#A1A1AA]">Por Combo VIP</div>
-              </div>
-              <div className="p-2.5 rounded-xl bg-[#0B0B0D]/80 border border-[#26262E]">
-                <div className="font-mono-tabular text-sm font-bold text-[#F4F4F6]">
-                  +50 pts
-                </div>
-                <div className="text-[10px] text-[#A1A1AA]">Por Referido</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Panel de Escaneo / Validación Rápida de Puntos (Barbero / Admin) */}
-          {staffScannerOpen && (
-            <div className="p-4 sm:p-5 rounded-2xl bg-[#0B0B0D] border-2 border-[#D9A05B] space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-mono-tabular uppercase text-[#D9A05B] font-bold flex items-center gap-1.5">
-                  <QrCode className="w-4 h-4" />
-                  <span>TERMINAL RÁPIDA DE ESCANEO QR · BARBERO / ADMIN</span>
-                </div>
-                <span className="text-[11px] font-mono-tabular text-[#22C55E]">
-                  QR Detectado: {activeSpec.vipCode}
+          {/* Tarjeta VIP Personal */}
+          <div className="p-5 rounded-3xl bg-gradient-to-br from-[#0B0B0D] via-[#18181F] to-[#D9A05B]/25 border-2 border-[#D9A05B] shadow-[0_0_25px_rgba(217,160,91,0.18)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular text-xs font-bold">
+                <Crown className="w-3.5 h-3.5" />
+                <span>
+                  NIVEL {clientVip.name.toUpperCase()} ·{' '}
+                  {clientVip.discountLabel}
                 </span>
               </div>
+              <div className="font-display text-2xl font-bold text-[#F4F4F6]">
+                {authenticatedClient.clientName}
+              </div>
+              <div className="font-mono-tabular text-xs text-[#D9A05B]">
+                QR PERSONAL: {authenticatedClient.vipCode}
+              </div>
+            </div>
 
-              {scannerFeedback && (
-                <div className="p-3 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/40 text-xs text-[#22C55E] font-semibold">
-                  {scannerFeedback}
+            <div className="flex items-center gap-4">
+              <div className="text-right">
+                <div className="text-[10px] font-mono-tabular uppercase text-[#A1A1AA]">
+                  MI SALDO
                 </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleStaffPointAction(
-                      100,
-                      'Corte Clásico Completado (+100 pts)',
-                      'QR-CORTE'
-                    )
-                  }
-                  className="min-h-[48px] px-3 py-2.5 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/40 hover:bg-[#22C55E] hover:text-[#0B0B0D] text-[#22C55E] text-xs font-bold cursor-pointer transition-colors"
-                >
-                  +100 pts · Corte
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleStaffPointAction(
-                      150,
-                      'Combo Corte + Barba Imperial (+150 pts)',
-                      'QR-COMBO'
-                    )
-                  }
-                  className="min-h-[48px] px-3 py-2.5 rounded-xl bg-[#D9A05B]/15 border border-[#D9A05B]/40 hover:bg-[#D9A05B] hover:text-[#0B0B0D] text-[#D9A05B] text-xs font-bold cursor-pointer transition-colors"
-                >
-                  +150 pts · Combo
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleStaffPointAction(
-                      50,
-                      'Bono por Cliente Referido (+50 pts)',
-                      'QR-REF'
-                    )
-                  }
-                  className="min-h-[48px] px-3 py-2.5 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-[#F4F4F6] text-xs font-bold cursor-pointer transition-colors"
-                >
-                  +50 pts · Referido
-                </button>
+                <div className="font-mono-tabular text-3xl font-bold text-[#D9A05B]">
+                  {authenticatedClient.pointsBalance}{' '}
+                  <span className="text-sm">PTS</span>
+                </div>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[#26262E]">
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleStaffPointAction(
-                      -500,
-                      'Canje Premio: Cerquillo o Mascarilla Negra Gratis',
-                      'CANJE-500'
-                    )
-                  }
-                  className="min-h-[48px] px-3 py-2.5 rounded-xl bg-[#16161A] border border-[#D9A05B]/50 hover:bg-[#D9A05B] hover:text-[#0B0B0D] text-[#D9A05B] text-xs font-bold cursor-pointer transition-colors"
-                >
-                  🎁 Canjear 500 pts (Cerquillo/Mascarilla)
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleStaffPointAction(
-                      -1000,
-                      'Canje Premio Mayor: Corte Clásico Gratis',
-                      'CANJE-1000'
-                    )
-                  }
-                  className="min-h-[48px] px-3 py-2.5 rounded-xl bg-[#D9A05B] text-[#0B0B0D] hover:bg-[#E5B26F] text-xs font-bold cursor-pointer transition-colors"
-                >
-                  👑 Canjear 1,000 pts (Corte Gratis)
-                </button>
+              <div className="flex flex-col items-center gap-1.5">
+                <PersonalQrSvg code={authenticatedClient.vipCode} size={108} />
+                <span className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                  Listo para Quick Scan
+                </span>
               </div>
+            </div>
+          </div>
+
+          {couponFeedback && (
+            <div className="p-3.5 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/50 text-xs text-[#22C55E] font-semibold">
+              {couponFeedback}
+            </div>
+          )}
+
+          {/* Catálogo de Canje Interactivo */}
+          <div className="space-y-3">
+            <div className="text-xs font-mono-tabular uppercase font-bold text-[#D9A05B] flex items-center gap-1.5">
+              <Gift className="w-4 h-4" />
+              <span>CATÁLOGO DE CANJE INTERACTIVO</span>
+            </div>
+
+            {REWARD_CATALOG.map((rew) => {
+              const canRedeem =
+                authenticatedClient.pointsBalance >= rew.pointsCost;
+              return (
+                <div
+                  key={rew.id}
+                  className="p-4 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded bg-[#D9A05B]/15 text-[#D9A05B] font-mono-tabular text-[11px] font-bold">
+                        {rew.badge}
+                      </span>
+                      <span className="text-sm font-bold text-[#F4F4F6]">
+                        {rew.title}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#A1A1AA]">{rew.description}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!canRedeem}
+                    onClick={() =>
+                      handleRedeemRewardCoupon(rew.title, rew.pointsCost)
+                    }
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold shrink-0 transition-colors ${
+                      canRedeem
+                        ? 'bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] cursor-pointer shadow-md'
+                        : 'bg-[#16161A] border border-[#26262E] text-[#71717A] cursor-not-allowed'
+                    }`}
+                  >
+                    {canRedeem
+                      ? 'Canjear Cupón'
+                      : `Faltan ${
+                          rew.pointsCost - authenticatedClient.pointsBalance
+                        } pts`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Cupones Digitales Generados (Listos para mostrar en silla) */}
+          {(authenticatedClient.redeemedCoupons || []).length > 0 && (
+            <div className="space-y-2.5 pt-3 border-t border-[#26262E]">
+              <div className="text-xs font-mono-tabular uppercase font-bold text-[#22C55E] flex items-center gap-1.5">
+                <Ticket className="w-4 h-4" />
+                <span>MIS CUPONES DIGITALES (MOSTRAR EN SILLA)</span>
+              </div>
+              {authenticatedClient.redeemedCoupons.map((cpn) => (
+                <div
+                  key={cpn.id}
+                  className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                    cpn.status === 'activo'
+                      ? 'bg-[#22C55E]/10 border-[#22C55E]/50'
+                      : 'bg-[#0B0B0D] border-[#26262E] opacity-60'
+                  }`}
+                >
+                  <div>
+                    <div className="text-xs font-bold text-[#F4F4F6]">
+                      {cpn.rewardTitle}
+                    </div>
+                    <div className="font-mono-tabular text-xs font-bold text-[#D9A05B]">
+                      CÓDIGO: {cpn.code} · {cpn.redeemedAtDate}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-lg font-mono-tabular text-[11px] font-bold uppercase ${
+                      cpn.status === 'activo'
+                        ? 'bg-[#22C55E] text-[#0B0B0D]'
+                        : 'bg-[#26262E] text-[#A1A1AA]'
+                    }`}
+                  >
+                    {cpn.status === 'activo' ? 'Válido en Silla' : 'Usado'}
+                  </span>
+                </div>
+              ))}
             </div>
           )}
         </section>
 
-        {/* MÓDULO 4 (6 cols): Propinas Digitales Directas al Barbero (100% Independiente 1099) */}
+        {/* 4. Propina Directa al Barbero (100% Independiente 1099) */}
         <section
           id="modulo-propinas-1099"
           className="lg:col-span-6 bg-[#16161A] border border-[#26262E] rounded-3xl p-4 sm:p-6 md:p-8 shadow-2xl space-y-6"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#26262E]">
-            <div>
-              <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#22C55E] font-bold">
-                SEPARACIÓN FISCAL 1099 · SCRANTON, PA
-              </span>
-              <h3 className="font-display text-2xl font-bold text-[#F4F4F6] mt-0.5">
-                💸 Dejar Propina Directa a mi Barbero
-              </h3>
-            </div>
-
-            {isStaffAuthenticated && (
-              <button
-                type="button"
-                onClick={() => setEditingBarberTipMethods((prev) => !prev)}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#0B0B0D] border border-[#26262E] hover:border-[#D9A05B] text-xs font-semibold text-[#D9A05B] flex items-center gap-1.5 cursor-pointer"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>
-                  {editingBarberTipMethods
-                    ? 'Cerrar Config 1099'
-                    : 'Configurar Mis Cuentas'}
-                </span>
-              </button>
-            )}
+          <div className="pb-4 border-b border-[#26262E]">
+            <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#22C55E] font-bold">
+              4. SEPARACIÓN FISCAL 1099 · SCRANTON, PA
+            </span>
+            <h3 className="font-display text-2xl font-bold text-[#F4F4F6] mt-0.5">
+              💸 Enviar Propina Directa a mi Barbero
+            </h3>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#22C55E]/40 text-xs text-[#E4E4E7] flex items-start gap-2.5">
             <ShieldCheck className="w-4 h-4 text-[#22C55E] shrink-0 mt-0.5" />
             <span>
-              <strong>100% Directo al Barbero (Modelo 1099):</strong> Las propinas van directamente al CashApp, Venmo o Zelle personal del barbero independiente sin pasar por la cuenta bancaria de la barbería.
+              <strong>100% Directo al Barbero (1099):</strong> Tu propina va directamente al CashApp, Venmo o Zelle personal del barbero independiente sin pasar por la cuenta comercial de la barbería.
             </span>
           </div>
 
-          {/* Selector de Barbero + Monto Sugerido ($5, $10, $15, $20 o Libre) */}
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
-                1. Selecciona tu Barbero Independiente (1099)
+                1. Selecciona tu Barbero
               </label>
               <select
                 value={selectedTipChairId}
@@ -1041,7 +1568,7 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
-                2. Elige el Monto de Propina ($ USD)
+                2. Monto de Propina ($ USD)
               </label>
               <div className="grid grid-cols-4 gap-2 mb-2.5">
                 {[5, 10, 15, 20].map((amt) => {
@@ -1070,17 +1597,16 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
                 type="number"
                 min="1"
                 step="1"
-                placeholder="O escribe otro monto libre en $ USD (ej. 25)"
+                placeholder="O escribe un monto libre en $ USD (ej. 25)"
                 value={customTipAmount}
                 onChange={(e) => setCustomTipAmount(e.target.value)}
                 className="w-full min-h-[48px] px-4 py-2.5 text-xs sm:text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
               />
             </div>
 
-            {/* Selector de Plataforma Directa (CashApp, Venmo, Zelle) */}
             <div>
               <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
-                3. Método Directo del Barbero
+                3. Plataforma Directa del Barbero
               </label>
               <div className="grid grid-cols-3 gap-2">
                 <button
@@ -1092,7 +1618,7 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
                       : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E]'
                   }`}
                 >
-                  CashApp ($Tag)
+                  CashApp
                 </button>
                 <button
                   type="button"
@@ -1103,7 +1629,7 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
                       : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E]'
                   }`}
                 >
-                  Venmo (@User)
+                  Venmo
                 </button>
                 <button
                   type="button"
@@ -1114,25 +1640,24 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
                       : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E]'
                   }`}
                 >
-                  Zelle Directo
+                  Zelle
                 </button>
               </div>
             </div>
 
-            {/* Tarjeta de Enlace / QR Directo al Barbero */}
             <div className="p-4 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="space-y-1.5 text-center sm:text-left">
                 <div className="text-[11px] font-mono-tabular uppercase text-[#A1A1AA]">
-                  CUENTA PERSONAL 1099 DE {activeBarberTipConfig.nickname.toUpperCase()}
+                  CUENTA PERSONAL DE {activeBarberTipConfig.nickname.toUpperCase()}
                 </div>
-                <div className="font-mono-tabular text-base sm:text-lg font-bold text-[#D9A05B] break-all">
+                <div className="font-mono-tabular text-base font-bold text-[#D9A05B] break-all">
                   {activePlatformHandle}
                 </div>
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
                   <button
                     type="button"
                     onClick={handleCopyTipHandle}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs font-semibold text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[42px] px-3 py-1.5 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs font-semibold text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer"
                   >
                     {copiedHandle ? (
                       <>
@@ -1142,7 +1667,7 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5 text-[#D9A05B]" />
-                        <span>Copiar Usuario</span>
+                        <span>Copiar</span>
                       </>
                     )}
                   </button>
@@ -1151,7 +1676,7 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
                     href={directTipPaymentUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#0B0B0D] text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-md"
+                    className="min-h-[42px] px-4 py-1.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#0B0B0D] text-xs font-bold flex items-center gap-1.5 shadow-md"
                   >
                     <span>
                       Enviar ${effectiveTipUsd} USD a{' '}
@@ -1164,68 +1689,10 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
 
               <PersonalQrSvg
                 code={`${activePlatformHandle}-${effectiveTipUsd}`}
-                size={96}
+                size={94}
+                encodeAsLoyalty={false}
               />
             </div>
-
-            {/* Editor de Cuentas Personales 1099 (Para el Barbero / Admin) */}
-            {editingBarberTipMethods && (
-              <div className="p-4 rounded-2xl bg-[#0B0B0D] border-2 border-[#D9A05B] space-y-3">
-                <div className="text-xs font-mono-tabular uppercase text-[#D9A05B] font-bold">
-                  EDITAR MÉTODOS DIRECTOS 1099 ({activeBarberTipConfig.barberName})
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] text-[#A1A1AA] mb-1">
-                      CashApp ($cashtag)
-                    </label>
-                    <input
-                      type="text"
-                      value={activeBarberTipConfig.cashAppTag}
-                      onChange={(e) =>
-                        handleUpdateBarberTipConfig(
-                          'cashAppTag',
-                          e.target.value
-                        )
-                      }
-                      className="w-full min-h-[42px] px-3 py-1.5 text-xs font-mono-tabular bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-[#A1A1AA] mb-1">
-                      Venmo (@usuario)
-                    </label>
-                    <input
-                      type="text"
-                      value={activeBarberTipConfig.venmoHandle}
-                      onChange={(e) =>
-                        handleUpdateBarberTipConfig(
-                          'venmoHandle',
-                          e.target.value
-                        )
-                      }
-                      className="w-full min-h-[42px] px-3 py-1.5 text-xs font-mono-tabular bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-[#A1A1AA] mb-1">
-                      Zelle (Email / Teléfono)
-                    </label>
-                    <input
-                      type="text"
-                      value={activeBarberTipConfig.zelleContact}
-                      onChange={(e) =>
-                        handleUpdateBarberTipConfig(
-                          'zelleContact',
-                          e.target.value
-                        )
-                      }
-                      className="w-full min-h-[42px] px-3 py-1.5 text-xs font-mono-tabular bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6]"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         </section>
       </div>
