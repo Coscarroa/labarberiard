@@ -83,7 +83,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
   }> = [
     {
       id: 'cliente',
-      label: 'Inicio & Reserva Rápida',
+      label: 'Reservar',
       shortLabel: 'Reservar',
       description: 'Mapa de sillas en tiempo real y reserva en 3 pasos',
       visible: true,
@@ -91,15 +91,15 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
     },
     {
       id: 'tryon',
-      label: 'Prueba Virtual IA',
-      shortLabel: 'Prueba IA',
+      label: 'Try-On IA',
+      shortLabel: 'Try-On IA',
       description: 'Espejo inteligente con tu rostro real',
       visible: true,
       icon: StraightRazorMirrorIcon,
     },
     {
       id: 'tienda',
-      label: 'Catálogo & Grooming',
+      label: 'Catálogo',
       shortLabel: 'Catálogo',
       description: 'Cortes de autor y productos Caballero Lab',
       visible: true,
@@ -107,7 +107,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
     },
     {
       id: 'barbero',
-      label: 'Mi Silla · Barberos',
+      label: 'Mi Silla',
       shortLabel: 'Mi Silla',
       description: 'Control de disponibilidad y agenda asignada',
       visible: isBarberOrAdmin,
@@ -115,9 +115,9 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
     },
     {
       id: 'admin',
-      label: 'Admin & Configuración',
+      label: 'Admin',
       shortLabel: 'Admin',
-      description: 'Usuarios RBAC, plano Drag & Drop y agenda global',
+      description: 'Usuarios RBAC, plano Drag & Drop y fiscalidad 1099',
       visible: isAdmin,
       icon: BarberPoleIcon,
     },
@@ -136,60 +136,44 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
   return (
     <>
       {/* =====================================================================
-          1. BARRA SUPERIOR ADAPTATIVA (VISTA PÚBLICA LIMPIA + CANDADO ACCESO EQUIPO)
+          1. BARRA SUPERIOR ADAPTATIVA (PRIORIDAD AL NOMBRE DE MARCA COMPLETO)
          ===================================================================== */}
       <header className="sticky top-0 z-40 backdrop-blur-md bg-[#0B0B0D]/92 border-b border-[#26262E] transition-all">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="min-h-[72px] py-3 flex items-center justify-between gap-3">
-            {/* Izquierda: Botón Rail Tablet + Logo + Indicador de Sillas Libres en Vivo */}
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="min-h-[72px] py-2.5 flex items-center justify-between gap-3 lg:gap-4">
+            {/* Izquierda: Bloque de Marca Completo (Cero Truncado, shrink-0, whitespace-nowrap) */}
+            <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setTabletRailExpanded((prev) => !prev)}
-                className="hidden md:flex lg:hidden min-h-[46px] min-w-[46px] items-center justify-center rounded-xl bg-[#16161A] border border-[#26262E] text-[#D9A05B] hover:border-[#D9A05B] cursor-pointer"
-                aria-label="Alternar menú lateral de tablet"
+                className="hidden md:flex lg:hidden min-h-[42px] min-w-[42px] items-center justify-center rounded-xl bg-[#16161A] border border-[#26262E] text-[#D9A05B] hover:border-[#D9A05B] cursor-pointer shrink-0"
+                aria-label="Alternar detalles del menú de tablet"
               >
                 {tabletRailExpanded ? (
-                  <PanelLeftClose className="w-5 h-5" />
+                  <PanelLeftClose className="w-4 h-4" />
                 ) : (
-                  <PanelLeftOpen className="w-5 h-5" />
+                  <PanelLeftOpen className="w-4 h-4" />
                 )}
               </button>
 
               <button
                 type="button"
                 onClick={() => onSelectView('cliente')}
-                className="text-left group cursor-pointer min-w-0"
+                className="text-left group cursor-pointer shrink-0 whitespace-nowrap"
               >
-                <div className="font-display text-lg sm:text-xl md:text-2xl font-bold tracking-wider text-[#F4F4F6] group-hover:text-[#D9A05B] transition-colors truncate">
+                <div className="font-display text-base sm:text-lg lg:text-xl font-bold tracking-wide text-[#F4F4F6] group-hover:text-[#D9A05B] transition-colors whitespace-nowrap">
                   {brandName}
                 </div>
-                <div className="text-[10px] sm:text-[11px] text-[#A1A1AA] hidden sm:block truncate">
+                <div className="text-[11px] sm:text-xs text-zinc-400 whitespace-nowrap">
                   Sastrería Capilar Dominicana · Precisión Quirúrgica
                 </div>
               </button>
-
-              {/* Indicador Limpio de Sillas Libres */}
-              <div
-                onClick={() => onSelectView('cliente')}
-                className="min-h-[38px] sm:min-h-[42px] px-3.5 py-1.5 rounded-xl bg-[#16161A] border border-[#22C55E]/40 flex items-center gap-2 shrink-0 cursor-pointer"
-              >
-                <span className="relative flex h-2.5 w-2.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#22C55E] opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#22C55E]" />
-                </span>
-                <span className="text-xs font-mono-tabular font-semibold text-[#F4F4F6]">
-                  {freeChairsCount}/{totalChairsCount}{' '}
-                  <span className="hidden sm:inline">Sillas Libres</span>
-                  <span className="sm:hidden">Libres</span>
-                </span>
-              </div>
             </div>
 
-            {/* Centro (Laptop/Escritorio > 1024px): Pestañas según rol */}
+            {/* Centro (Laptop/Escritorio >= 1024px): Navegación Principal Compacta */}
             <nav
               aria-label="Navegación Principal de Escritorio"
-              className="hidden lg:flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#16161A] border border-[#26262E]"
+              className="hidden lg:flex items-center gap-1 p-1.5 rounded-2xl bg-[#16161A] border border-[#26262E] shrink-0"
             >
               {navItems.map((item) => {
                 const Icon = item.icon;
@@ -199,7 +183,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => onSelectView(item.id)}
-                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[40px] px-3.5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
                       isActive
                         ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-[0_0_20px_rgba(217,160,91,0.3)] font-bold'
                         : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-[#0B0B0D]/60'
@@ -212,36 +196,53 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
               })}
             </nav>
 
-            {/* Derecha: VIP, Carrito y Candado Discreto "Acceso Equipo" (o Sesión Activa Staff) */}
-            <div className="flex items-center gap-2 shrink-0">
-              {/* Nivel VIP del Cliente */}
+            {/* Derecha: Indicadores y Utilidades Agrupadas
+                En móvil (< 768px): únicamente iconos compactos de Carrito + Acceso Equipo.
+                En tablet/escritorio (>= 768px): Píldora Sillas Libres + Badge VIP (Corona + Puntos) + Carrito + Equipo */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Indicador Compacto de Sillas Libres (Visible en Tablet/Escritorio >= 768px) */}
+              <button
+                type="button"
+                onClick={() => onSelectView('cliente')}
+                title="Ver mapa de sillas en tiempo real"
+                className="hidden md:flex min-h-[40px] px-3 py-1.5 rounded-xl bg-[#16161A] border border-[#22C55E]/40 hover:border-[#22C55E] items-center gap-1.5 shrink-0 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#22C55E] opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22C55E]" />
+                </span>
+                <span className="text-xs font-mono-tabular font-semibold text-[#F4F4F6]">
+                  {freeChairsCount}/{totalChairsCount} Libres
+                </span>
+              </button>
+
+              {/* Badge VIP Compacto: Solo Icono de Corona + Puntos (Visible en Tablet/Escritorio >= 768px) */}
               <button
                 type="button"
                 onClick={onOpenLoyaltyModal}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#16161A] border border-[#D9A05B]/40 hover:border-[#D9A05B] text-xs font-mono-tabular text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer transition-colors"
+                title={`Nivel VIP ${vipTierName} · ${loyaltyPoints} puntos`}
+                className="hidden md:flex min-h-[40px] px-3 py-1.5 rounded-xl bg-[#16161A] border border-[#D9A05B]/40 hover:border-[#D9A05B] text-xs font-mono-tabular text-[#F4F4F6] items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
               >
-                <Crown className="w-4 h-4 text-[#D9A05B]" />
-                <span className="hidden md:inline font-semibold text-[#D9A05B]">
-                  {vipTierName}
-                </span>
-                <span className="font-bold">{loyaltyPoints}</span>
+                <Crown className="w-4 h-4 text-[#D9A05B] shrink-0" />
+                <span className="font-bold text-[#F4F4F6]">{loyaltyPoints}</span>
               </button>
 
-              {/* Carrito Grooming */}
+              {/* Botón Carrito con Contador (Siempre visible en Móvil, Tablet y Escritorio) */}
               <button
                 type="button"
                 onClick={onOpenCartDrawer}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs font-mono-tabular text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="Abrir carrito de productos"
+                className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs font-mono-tabular text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
               >
-                <ShoppingBag className="w-4 h-4 text-[#D9A05B]" />
-                <span className="px-1.5 py-0.5 rounded-md bg-[#D9A05B] text-[#0B0B0D] font-bold text-[11px]">
+                <ShoppingBag className="w-4 h-4 text-[#D9A05B] shrink-0" />
+                <span className="px-1.5 py-0.5 rounded-md bg-[#D9A05B] text-[#0B0B0D] font-bold text-[11px] leading-none">
                   {cartTotalQty}
                 </span>
               </button>
 
-              {/* Acceso Staff (Candado discreto) o Badge de Sesión Activa */}
+              {/* Acceso Equipo Discreto (Candado + "Equipo") o Sesión Activa Staff */}
               {activeSession ? (
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() =>
@@ -249,16 +250,14 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                         activeSession.role === 'admin' ? 'admin' : 'barbero'
                       )
                     }
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#D9A05B]/15 border border-[#D9A05B] text-xs font-semibold text-[#D9A05B] flex items-center gap-2 cursor-pointer"
+                    title={`Sesión activa: ${activeSession.fullName}`}
+                    className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#D9A05B]/15 border border-[#D9A05B] text-xs font-semibold text-[#D9A05B] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     {activeSession.role === 'admin' ? (
                       <ShieldCheck className="w-4 h-4 shrink-0" />
                     ) : (
                       <UserCheck className="w-4 h-4 shrink-0" />
                     )}
-                    <span className="hidden sm:inline truncate max-w-[130px]">
-                      {activeSession.fullName}
-                    </span>
                     <span className="px-1.5 py-0.5 rounded bg-[#D9A05B] text-[#0B0B0D] text-[10px] font-mono-tabular uppercase font-bold">
                       {activeSession.role === 'admin' ? 'Admin' : 'Barbero'}
                     </span>
@@ -267,7 +266,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                     type="button"
                     onClick={onLogoutStaff}
                     title="Cerrar sesión de equipo"
-                    className="min-h-[44px] min-w-[44px] px-2.5 py-2 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#ef4444] text-[#A1A1AA] hover:text-[#ef4444] flex items-center justify-center cursor-pointer transition-colors"
+                    className="min-h-[40px] min-w-[40px] px-2 py-1.5 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#ef4444] text-[#A1A1AA] hover:text-[#ef4444] flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <LogOut className="w-4 h-4" />
                   </button>
@@ -276,10 +275,11 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                 <button
                   type="button"
                   onClick={onOpenStaffLoginModal}
-                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center gap-2 cursor-pointer transition-colors"
+                  title="Acceso interno para Barberos y Administración"
+                  className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs font-semibold text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
                 >
-                  <Lock className="w-3.5 h-3.5 text-[#D9A05B]" />
-                  <span className="hidden sm:inline">Acceso Equipo</span>
+                  <Lock className="w-3.5 h-3.5 text-[#D9A05B] shrink-0" />
+                  <span className="hidden md:inline lg:inline">Equipo</span>
                 </button>
               )}
             </div>
@@ -287,7 +287,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
         </div>
 
         {/* =====================================================================
-            2. BARRA TÁCTIL / SIDEBAR RAIL PARA TABLETS (641px – 1024px)
+            2. BARRA TÁCTIL COMPACTA PARA TABLETS (768px – 1023px)
            ===================================================================== */}
         <div className="hidden md:block lg:hidden border-t border-[#26262E] bg-[#121216]/95">
           <div className="max-w-7xl mx-auto px-4 py-2 flex items-center justify-between gap-2 overflow-x-auto snap-x">
@@ -299,13 +299,13 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectView(item.id)}
-                  className={`min-h-[46px] px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2.5 shrink-0 snap-start cursor-pointer ${
+                  className={`min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 shrink-0 snap-start cursor-pointer ${
                     isActive
                       ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-md font-bold'
                       : 'bg-[#16161A] text-[#A1A1AA] border border-[#26262E] hover:text-[#F4F4F6]'
                   }`}
                 >
-                  <Icon className="w-5 h-5" active={isActive} />
+                  <Icon className="w-4 h-4" active={isActive} />
                   <div className="text-left">
                     <div>{item.label}</div>
                     {tabletRailExpanded && (
@@ -365,7 +365,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
               className="w-5 h-5"
               active={activeView === 'tryon' && !mobileDrawerOpen}
             />
-            <span className="text-[10px] leading-none">Prueba IA</span>
+            <span className="text-[10px] leading-none">Try-On IA</span>
           </button>
 
           <button
