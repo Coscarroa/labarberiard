@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type UserRole = 'admin' | 'barber';
+export type UserRole = 'admin' | 'barber' | 'tv_display';
 
 export interface StaffUser {
   id: string;

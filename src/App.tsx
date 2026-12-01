@@ -50,6 +50,8 @@ import { AppShell } from './components/AppShell';
 import { StaffLoginModal } from './components/StaffLoginModal';
 import { ScrantonFiscalModule } from './components/ScrantonFiscalModule';
 import { WalkInQueueModule } from './components/WalkInQueueModule';
+import { TvDisplayScreen } from './components/TvDisplayScreen';
+import { TvLayoutCustomizer } from './components/admin/TvLayoutCustomizer';
 import { ClientHairProfile } from './components/ClientHairProfile';
 import { ClientsCrudModule } from './components/ClientsCrudModule';
 import { BoothRentTracker } from './components/BoothRentTracker';
@@ -182,6 +184,7 @@ const FREE_SHIPPING_THRESHOLD = 85;
 const SHIPPING_COST = 9;
 const PA_SALES_TAX_RATE = 0.06; // 6.0% PA Sales Tax (Lackawanna County) solo en productos físicos
 const MASTER_ADMIN_USERNAME = 'AdminBarberia';
+const DEFAULT_TV_USERNAME = 'UserTV';
 
 const USERS_STORAGE_KEY = 'rd_barber_rbac_users_v5';
 const SESSION_STORAGE_KEY = 'rd_barber_active_session_v5';
@@ -308,6 +311,15 @@ const INITIAL_STAFF_USERS: StaffUser[] = [
     password: ['b', 'r', 'a', 'i', 'l', 'y', 'n', '1', '2', '3'].join(''),
     role: 'barber',
     assignedChairId: 'chair-5',
+    active: true,
+    createdAt: '2026-11-01',
+  },
+  {
+    id: 'usr-tv-display',
+    fullName: 'Pantalla Sala de Espera TV',
+    username: DEFAULT_TV_USERNAME,
+    password: ['u', 's', 'e', 'r', 't', 'v'].join(''),
+    role: 'tv_display',
     active: true,
     createdAt: '2026-11-01',
   },
@@ -617,12 +629,29 @@ export default function App() {
       const saved = localStorage.getItem(USERS_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as StaffUser[];
+        let hydrated = [...parsed];
         // Garantizar que el usuario maestro AdminBarberia exista siempre
-        const hasMaster = parsed.some(
+        const hasMaster = hydrated.some(
           (u) => u.username.toLowerCase() === MASTER_ADMIN_USERNAME.toLowerCase()
         );
-        if (hasMaster) return parsed;
-        return [INITIAL_STAFF_USERS[0], ...parsed];
+        if (!hasMaster) {
+          hydrated = [INITIAL_STAFF_USERS[0], ...hydrated];
+        }
+        // Garantizar migración inicial del rol especial tv_display (UserTV) si aún no existe
+        const hasTvUser = hydrated.some(
+          (u) =>
+            u.role === 'tv_display' ||
+            u.username.toLowerCase() === DEFAULT_TV_USERNAME.toLowerCase()
+        );
+        if (!hasTvUser) {
+          const defaultTvAccount = INITIAL_STAFF_USERS.find(
+            (u) => u.role === 'tv_display'
+          );
+          if (defaultTvAccount) {
+            hydrated = [...hydrated, defaultTvAccount];
+          }
+        }
+        return hydrated;
       }
     } catch {}
     return INITIAL_STAFF_USERS;
@@ -883,6 +912,7 @@ export default function App() {
     | 'catalogo_horarios'
     | 'agenda_global'
     | 'fiscal_scranton'
+    | 'pantalla_tv'
   >('clientes_crud');
 
   // Quick Scan QR (Cámara en Paneles Barbero y Admin)
@@ -1072,8 +1102,14 @@ export default function App() {
     setActiveSession(session);
 
     if (matchedUser.role === 'admin') {
+      setGlobalTvModeOpen(false);
       setActiveView('admin');
+    } else if (matchedUser.role === 'tv_display') {
+      // Redirección directa y exclusiva a Pantalla TV a pantalla completa (sin acceso a Admin ni Barbero)
+      setActiveView('cliente');
+      setGlobalTvModeOpen(true);
     } else {
+      setGlobalTvModeOpen(false);
       if (matchedUser.assignedChairId) {
         setAdminSelectedBarberChairId(matchedUser.assignedChairId);
       }
@@ -1085,9 +1121,21 @@ export default function App() {
 
   const handleLogoutStaff = () => {
     setActiveSession(null);
+    setGlobalTvModeOpen(false);
     if (activeView === 'barbero' || activeView === 'admin') {
       setActiveView('cliente');
     }
+  };
+
+  const handleOpenTvDisplayWithGuard = () => {
+    if (
+      activeSession?.role !== 'admin' &&
+      activeSession?.role !== 'tv_display'
+    ) {
+      setGlobalTvModeOpen(false);
+      return;
+    }
+    setGlobalTvModeOpen(true);
   };
 
   const handleSelectViewWithGuard = (targetView: AppView) => {
@@ -1103,6 +1151,7 @@ export default function App() {
         return;
       }
     }
+    setGlobalTvModeOpen(false);
     setActiveView(targetView);
   };
 
@@ -2055,6 +2104,8 @@ export default function App() {
         onOpenCartDrawer={() => setCartDrawerOpen(true)}
         onOpenPushHistoryModal={() => setPushHistoryModalOpen(true)}
         onSimulatePushNow={handleSimulateOccupiedToFreePush}
+        tvDisplayOpen={globalTvModeOpen}
+        onOpenTvDisplay={handleOpenTvDisplayWithGuard}
         onJumpToBookingSection={() =>
           window.scrollTo({ top: 200, behavior: 'smooth' })
         }
@@ -2204,13 +2255,16 @@ export default function App() {
               </div>
             </section>
 
-            {/* MÓDULO 1: FILA VIRTUAL EN TIEMPO REAL ("WALK-IN QUEUE" + MODO PANTALLA TV) */}
+            {/* MÓDULO 1: FILA VIRTUAL EN TIEMPO REAL ("WALK-IN QUEUE") */}
             <WalkInQueueModule
               brandName={BRAND_NAME}
               chairs={chairs}
               floorZones={floorZones}
               services={services}
-              isStaffAuthenticated={Boolean(activeSession)}
+              isStaffAuthenticated={
+                activeSession?.role === 'admin' ||
+                activeSession?.role === 'barber'
+              }
               staffRole={activeSession?.role}
               assignedChairId={activeSession?.assignedChairId}
               onAwardLoyaltyPoints={(pts, desc, clientName) =>
@@ -2224,8 +2278,6 @@ export default function App() {
                 setSelectedClientForHairSpec(clientName);
                 setActiveView('perfil');
               }}
-              autoOpenTvMode={globalTvModeOpen}
-              onCloseTvMode={() => setGlobalTvModeOpen(false)}
             />
 
             {/* EXPERIENCIA UNIFICADA: MAPA ARQUITECTÓNICO 2D FUTURISTA + FORMULARIO ÚNICO EN 3 PASOS */}
@@ -2829,15 +2881,6 @@ export default function App() {
                       <span>Quick Scan QR</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setGlobalTvModeOpen(true)}
-                      className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] text-xs font-bold flex items-center gap-2 cursor-pointer shadow-lg"
-                    >
-                      <Tv className="w-4 h-4" />
-                      <span>📺 Modo Pantalla TV (Sala de Espera)</span>
-                    </button>
-
                     {/* Si el usuario autenticado es Admin, puede inspeccionar cualquier estación */}
                     {activeSession.role === 'admin' && (
                       <div className="bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-3">
@@ -3229,7 +3272,7 @@ export default function App() {
                 )}
               </section>
 
-              {/* 3. FILA WALK-IN EN VIVO + MODO PANTALLA TV PARA EL BARBERO */}
+              {/* 3. FILA WALK-IN EN VIVO PARA EL BARBERO */}
               <WalkInQueueModule
                 brandName={BRAND_NAME}
                 chairs={chairs}
@@ -3250,8 +3293,6 @@ export default function App() {
                   const el = document.getElementById('barber-client-hair-spec');
                   if (el) el.scrollIntoView({ behavior: 'smooth' });
                 }}
-                autoOpenTvMode={globalTvModeOpen}
-                onCloseTvMode={() => setGlobalTvModeOpen(false)}
               />
 
               {/* 4. PORTAL DE PAGOS DE RENTA DE SILLA 1099 (CONECTADO AL REPORTE FISCAL SCRANTON) */}
@@ -3379,8 +3420,8 @@ export default function App() {
                 </div>
               )}
 
-              {/* Pestañas de los 6 Sub-módulos de Admin */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+              {/* Pestañas de los 7 Sub-módulos de Admin */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
                 <button
                   type="button"
                   onClick={() => setAdminSubTab('clientes_crud')}
@@ -3497,6 +3538,26 @@ export default function App() {
                     </div>
                     <div className="text-[10px] opacity-80">
                       Impuestos PA y Contrato PDF
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAdminSubTab('pantalla_tv')}
+                  className={`min-h-[54px] p-4 rounded-2xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
+                    adminSubTab === 'pantalla_tv'
+                      ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B] font-bold shadow-lg'
+                      : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E] hover:text-[#F4F4F6]'
+                  }`}
+                >
+                  <Tv className="w-5 h-5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">
+                      Calibración TV
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      40&quot;–75&quot;, Drag &amp; Drop e Histórico
                     </div>
                   </div>
                 </button>
@@ -3635,6 +3696,9 @@ export default function App() {
                         >
                           <option value="barber">Barbero</option>
                           <option value="admin">Administrador</option>
+                          <option value="tv_display">
+                            Pantalla TV (tv_display)
+                          </option>
                         </select>
                       </div>
 
@@ -3753,16 +3817,25 @@ export default function App() {
                                   className={`inline-block px-2.5 py-0.5 rounded-md text-[10px] font-mono-tabular uppercase font-bold ${
                                     u.role === 'admin'
                                       ? 'bg-[#D9A05B]/20 text-[#D9A05B] border border-[#D9A05B]/40'
+                                      : u.role === 'tv_display'
+                                      ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/40'
                                       : 'bg-[#26262E] text-[#F4F4F6]'
                                   }`}
                                 >
                                   {u.role === 'admin'
                                     ? 'Administrador'
+                                    : u.role === 'tv_display'
+                                    ? 'Pantalla TV'
                                     : 'Barbero'}
                                 </span>
                                 {u.role === 'barber' && assignedChair && (
                                   <div className="text-[11px] text-[#A1A1AA] mt-1">
                                     Silla #0{assignedChair.number}
+                                  </div>
+                                )}
+                                {u.role === 'tv_display' && (
+                                  <div className="text-[11px] text-[#22C55E]/90 mt-1">
+                                    Modo Sala de Espera (Solo TV)
                                   </div>
                                 )}
                               </td>
@@ -4634,7 +4707,32 @@ export default function App() {
             {adminSubTab === 'fiscal_scranton' && (
               <ScrantonFiscalModule chairs={chairs} />
             )}
+
+            {/* =================================================================
+                SUB-MÓDULO 6: CALIBRACIÓN Y DISEÑO DEL MODO PANTALLA TV (40"-75", DRAG & DROP E HISTÓRICO)
+               ================================================================= */}
+            {adminSubTab === 'pantalla_tv' && (
+              <TvLayoutCustomizer
+                brandName={BRAND_NAME}
+                chairs={chairs}
+                onLaunchTvPreview={handleOpenTvDisplayWithGuard}
+              />
+            )}
           </div>
+        )}
+
+        {/* PANTALLA TV A PANTALLA COMPLETA (RBAC ESTRICTO: SOLO 'admin' Y 'tv_display') */}
+        {(activeSession?.role === 'admin' ||
+          activeSession?.role === 'tv_display') && (
+          <TvDisplayScreen
+            isOpen={globalTvModeOpen}
+            brandName={BRAND_NAME}
+            chairs={chairs}
+            floorZones={floorZones}
+            userRole={activeSession.role}
+            onClose={() => setGlobalTvModeOpen(false)}
+            onLogoutTv={handleLogoutStaff}
+          />
         )}
 
         {/* MODAL DE INICIO DE SESIÓN RBAC PARA EQUIPO (SIN EXPONER CREDENCIALES) */}

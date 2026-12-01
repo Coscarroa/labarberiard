@@ -10,30 +10,22 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Clock,
-  Tv,
   Users,
   UserPlus,
   MessageSquare,
   CheckCircle2,
   Scissors,
-  QrCode,
   X,
   FileText,
   Sparkles,
   Volume2,
-  Maximize2,
 } from 'lucide-react';
-import QRCode from 'qrcode';
 import {
   STORAGE_KEYS_1099,
   WalkInQueueEntry,
 } from '../types/operations1099';
-import {
-  FloorZoneLabel,
-  FuturisticFloorPlan,
-  INITIAL_FLOOR_ZONES,
-  INITIAL_L_PRESET_COORDS,
-} from './FuturisticFloorPlan';
+import type { FloorZoneLabel } from './FuturisticFloorPlan';
+import { WALKIN_QUEUE_SYNC_EVENT } from './TvDisplayScreen';
 
 export interface QueueChairItem {
   id: string;
@@ -61,7 +53,7 @@ export interface WalkInQueueModuleProps {
   floorZones?: FloorZoneLabel[];
   services: QueueServiceItem[];
   isStaffAuthenticated: boolean;
-  staffRole?: 'admin' | 'barber';
+  staffRole?: 'admin' | 'barber' | 'tv_display';
   assignedChairId?: string;
   onAwardLoyaltyPoints?: (
     pointsDelta: number,
@@ -69,8 +61,6 @@ export interface WalkInQueueModuleProps {
     clientName: string
   ) => void;
   onInspectClientHairSpec?: (clientName: string) => void;
-  autoOpenTvMode?: boolean;
-  onCloseTvMode?: () => void;
 }
 
 const INITIAL_WALK_IN_QUEUE: WalkInQueueEntry[] = [
@@ -163,69 +153,15 @@ const INITIAL_WALK_IN_QUEUE: WalkInQueueEntry[] = [
 
 const MY_TICKET_STORAGE_KEY = 'rd_scranton_my_walkin_ticket_id_v1';
 
-/**
- * Generador real ISO/IEC 18004 de Código QR SVG de alto contraste para TV y móvil
- */
-const DynamicSvgQrCode: React.FC<{ value: string; size?: number }> = ({
-  value,
-  size = 118,
-}) => {
-  const qrData = useMemo(() => {
-    const qr = QRCode.create(value || 'https://labarberiard.scranton.local', {
-      errorCorrectionLevel: 'M',
-    });
-    const count = qr.modules.size;
-    const cells: Array<{ x: number; y: number }> = [];
-    for (let r = 0; r < count; r++) {
-      for (let c = 0; c < count; c++) {
-        if (qr.modules.get(r, c)) {
-          cells.push({ x: c, y: r });
-        }
-      }
-    }
-    return { count, cells };
-  }, [value]);
-
-  const margin = 2;
-  const viewSize = qrData.count + margin * 2;
-
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox={`0 0 ${viewSize} ${viewSize}`}
-      shapeRendering="crispEdges"
-      className="rounded-xl bg-white shadow-lg shrink-0"
-      role="img"
-      aria-label="Código QR escaneable para unirse a la fila virtual"
-    >
-      <rect width={viewSize} height={viewSize} fill="#FFFFFF" />
-      {qrData.cells.map((cell) => (
-        <rect
-          key={`${cell.y}-${cell.x}`}
-          x={cell.x + margin}
-          y={cell.y + margin}
-          width={1}
-          height={1}
-          fill="#090A0F"
-        />
-      ))}
-    </svg>
-  );
-};
-
 export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
   brandName,
   chairs,
-  floorZones = INITIAL_FLOOR_ZONES,
   services,
   isStaffAuthenticated,
   staffRole,
   assignedChairId,
   onAwardLoyaltyPoints,
   onInspectClientHairSpec,
-  autoOpenTvMode = false,
-  onCloseTvMode,
 }) => {
   const [queue, setQueue] = useState<WalkInQueueEntry[]>(() => {
     try {
@@ -247,8 +183,6 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
   });
 
   const [joinFormOpen, setJoinFormOpen] = useState(false);
-  const [tvDisplayOpen, setTvDisplayOpen] = useState(autoOpenTvMode);
-  const [clockLabel, setClockLabel] = useState('15:20');
 
   const [joinForm, setJoinForm] = useState({
     clientName: '',
@@ -260,15 +194,12 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
   const [formFeedback, setFormFeedback] = useState<string | null>(null);
 
   useEffect(() => {
-    if (autoOpenTvMode) setTvDisplayOpen(true);
-  }, [autoOpenTvMode]);
-
-  useEffect(() => {
     try {
       localStorage.setItem(
         STORAGE_KEYS_1099.WALK_IN_QUEUE,
         JSON.stringify(queue)
       );
+      window.dispatchEvent(new Event(WALKIN_QUEUE_SYNC_EVENT));
     } catch {}
   }, [queue]);
 
@@ -280,33 +211,20 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) {
-            setQueue(parsed);
+            setQueue((prev) =>
+              JSON.stringify(prev) === saved ? prev : parsed
+            );
           }
         }
       } catch {}
     };
 
-    window.addEventListener('rd-walkin-queue-updated', syncQueueFromStorage);
+    window.addEventListener(WALKIN_QUEUE_SYNC_EVENT, syncQueueFromStorage);
     window.addEventListener('storage', syncQueueFromStorage);
     return () => {
-      window.removeEventListener('rd-walkin-queue-updated', syncQueueFromStorage);
+      window.removeEventListener(WALKIN_QUEUE_SYNC_EVENT, syncQueueFromStorage);
       window.removeEventListener('storage', syncQueueFromStorage);
     };
-  }, []);
-
-  useEffect(() => {
-    const updateClock = () => {
-      const now = new Date();
-      setClockLabel(
-        now.toLocaleTimeString('es-DO', {
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      );
-    };
-    updateClock();
-    const timer = setInterval(updateClock, 30000);
-    return () => clearInterval(timer);
   }, []);
 
   // Clientes esperando en fila ordenados por llegada
@@ -501,20 +419,10 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
     }
   };
 
-  const handleCloseTv = () => {
-    setTvDisplayOpen(false);
-    if (onCloseTvMode) onCloseTvMode();
-  };
-
-  const qrJoinUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/?walkin=join`
-      : 'https://elpatronbarbershop-scranton.com/?walkin=join';
-
   return (
     <>
       <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-4 sm:p-6 md:p-8 shadow-2xl space-y-6">
-        {/* Cabecera de Fila Virtual + Botón Modo Pantalla TV y Unirme a la Fila */}
+        {/* Cabecera de Fila Virtual + Acción Unirme a la Fila */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-[#26262E]">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#22C55E]/10 border border-[#22C55E]/30 text-[#22C55E] text-xs font-mono-tabular">
@@ -537,15 +445,6 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
             >
               <UserPlus className="w-4 h-4 shrink-0" />
               <span>🚶‍♂️ Unirme a la Fila Ahora</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTvDisplayOpen(true)}
-              className="min-h-[48px] px-4 py-3 rounded-xl bg-[#0B0B0D] border border-[#D9A05B]/50 hover:border-[#D9A05B] text-[#D9A05B] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
-            >
-              <Tv className="w-4 h-4 shrink-0" />
-              <span>📺 Modo Pantalla TV</span>
             </button>
           </div>
         </div>
@@ -832,8 +731,9 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
                 const canManageThisChair =
                   isStaffAuthenticated &&
                   (staffRole === 'admin' ||
-                    !assignedChairId ||
-                    assignedChairId === entry.assignedChairId);
+                    (staffRole === 'barber' &&
+                      (!assignedChairId ||
+                        assignedChairId === entry.assignedChairId)));
 
                 return (
                   <div
@@ -940,251 +840,6 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
           )}
         </div>
       </section>
-
-      {/* =====================================================================
-          MODO PANTALLA TV / SALA DE ESPERA (FULL-SCREEN HIGH CONTRAST DISPLAY)
-         ===================================================================== */}
-      {tvDisplayOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Modo Pantalla TV de Sala de Espera"
-          className="fixed inset-0 z-50 bg-[#0B0B0D] text-[#F4F4F6] flex flex-col justify-between p-4 sm:p-8 lg:p-10 overflow-y-auto"
-        >
-          {/* Barra Superior TV */}
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b-2 border-[#26262E]">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-[#D9A05B] text-[#0B0B0D] flex items-center justify-center font-bold shadow-lg">
-                <Tv className="w-6 h-6" />
-              </div>
-              <div>
-                <div className="text-xs sm:text-sm font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-bold">
-                  PANTALLA EN VIVO SALA DE ESPERA · SCRANTON, PA
-                </div>
-                <h1 className="font-display text-2xl sm:text-4xl lg:text-5xl font-bold text-[#F4F4F6] tracking-wide">
-                  {brandName}
-                </h1>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-4">
-              <div className="px-5 py-2.5 rounded-2xl bg-[#16161A] border border-[#26262E] text-right">
-                <div className="text-[11px] font-mono-tabular uppercase text-[#A1A1AA]">
-                  HORA LOCAL EST
-                </div>
-                <div className="font-mono-tabular text-2xl sm:text-3xl font-bold text-[#22C55E]">
-                  {clockLabel}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleCloseTv}
-                className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-xs sm:text-sm font-bold text-[#F4F4F6] flex items-center gap-2 cursor-pointer"
-              >
-                <X className="w-5 h-5 text-[#D9A05B]" />
-                <span>Salir de Modo TV</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Cuerpo Central TV: Mapa 2D Futurista en Vivo + En Silla Ahora + Próximos en Fila */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 my-6 flex-1">
-            {/* Columna Izquierda (6 cols): MAPA 2D FUTURISTA EN VIVO + EN SILLA AHORA */}
-            <div className="lg:col-span-6 bg-[#14151D] border-2 border-[#26262E] rounded-3xl p-5 sm:p-7 flex flex-col justify-between space-y-5">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-[#26262E]">
-                  <div className="flex items-center gap-3">
-                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6] uppercase tracking-wider">
-                      PLANO EN VIVO &amp; EN SILLA AHORA
-                    </h2>
-                  </div>
-                  <span className="px-3 py-1 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/40 text-xs font-mono-tabular font-bold text-[#22C55E]">
-                    {chairs.filter((c) => c.status !== 'fuera').length} ESTACIONES ACTIVAS
-                  </span>
-                </div>
-
-                {/* Mapa Arquitectónico 2D Futurista en Tiempo Real */}
-                <FuturisticFloorPlan
-                  mode="tv"
-                  compact={true}
-                  chairs={chairs.map((c) => {
-                    const fallback = INITIAL_L_PRESET_COORDS[c.id] || {
-                      x: 50,
-                      y: 50,
-                    };
-                    return {
-                      id: c.id,
-                      number: c.number,
-                      barberName: c.barberName,
-                      nickname: c.nickname,
-                      specialty: c.specialty,
-                      status: c.status,
-                      x: typeof c.x === 'number' ? c.x : fallback.x,
-                      y: typeof c.y === 'number' ? c.y : fallback.y,
-                    };
-                  })}
-                  zones={floorZones}
-                />
-
-                <div className="space-y-2.5">
-                  {barberQueueStats.map((stat) => {
-                    const isFree =
-                      stat.chair.status === 'libre' && !stat.activeClientName;
-                    const isOff = stat.chair.status === 'fuera';
-                    return (
-                      <div
-                        key={stat.chair.id}
-                        className={`p-4 sm:p-5 rounded-2xl bg-[#0B0B0D] border-2 flex items-center justify-between gap-4 ${
-                          isFree
-                            ? 'border-[#22C55E]'
-                            : isOff
-                            ? 'border-[#26262E] opacity-55'
-                            : 'border-[#D9A05B]/70'
-                        }`}
-                      >
-                        <div className="flex items-center gap-4 min-w-0">
-                          <div className="w-14 h-14 rounded-2xl bg-[#16161A] border border-[#D9A05B]/40 flex flex-col items-center justify-center shrink-0">
-                            <span className="text-[10px] font-mono-tabular text-[#A1A1AA]">
-                              SILLA
-                            </span>
-                            <span className="font-mono-tabular text-lg font-bold text-[#D9A05B]">
-                              #0{stat.chair.number}
-                            </span>
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-lg sm:text-xl font-bold text-[#F4F4F6] truncate">
-                              {stat.chair.barberName}
-                            </div>
-                            <div className="text-xs sm:text-sm text-[#A1A1AA] truncate">
-                              {stat.chair.specialty}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="text-right shrink-0">
-                          {isOff ? (
-                            <span className="px-3.5 py-1.5 rounded-xl bg-[#ef4444]/15 text-[#ef4444] font-mono-tabular text-xs font-bold">
-                              FUERA DE TURNO
-                            </span>
-                          ) : isFree ? (
-                            <span className="px-4 py-2 rounded-xl bg-[#22C55E] text-[#0B0B0D] font-mono-tabular text-sm font-bold">
-                              ¡SILLA LIBRE AHORA!
-                            </span>
-                          ) : (
-                            <div>
-                              <div className="text-xs font-mono-tabular text-[#D9A05B] uppercase">
-                                ATENDIENDO A:
-                              </div>
-                              <div className="text-base sm:text-lg font-bold text-[#F4F4F6]">
-                                {stat.activeClientName}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* Columna Derecha (6 cols): PRÓXIMOS EN FILA + QR DINÁMICO EN LA ESQUINA */}
-            <div className="lg:col-span-6 flex flex-col justify-between gap-6">
-              <div className="bg-[#16161A] border-2 border-[#26262E] rounded-3xl p-6 sm:p-8 flex-1 space-y-4">
-                <div className="flex items-center justify-between pb-4 border-b border-[#26262E]">
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#D9A05B] uppercase tracking-wider">
-                    PRÓXIMOS EN FILA ({waitingEntries.length})
-                  </h2>
-                  <span className="text-xs font-mono-tabular text-[#A1A1AA]">
-                    LLAMADO AUTOMÁTICO POR PANTALLA Y WHATSAPP
-                  </span>
-                </div>
-
-                {waitingEntries.length === 0 ? (
-                  <div className="py-12 text-center space-y-2">
-                    <div className="font-display text-2xl font-bold text-[#22C55E]">
-                      Sin clientes en espera
-                    </div>
-                    <p className="text-sm text-[#A1A1AA]">
-                      Escanea el código QR inferior para tomar turno inmediato.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {waitingEntries.slice(0, 5).map((entry, idx) => {
-                      const details = getWaitDetailsForTicket(entry, idx);
-                      return (
-                        <div
-                          key={entry.id}
-                          className={`p-4 sm:p-5 rounded-2xl bg-[#0B0B0D] border-2 flex items-center justify-between gap-4 ${
-                            idx === 0
-                              ? 'border-[#22C55E] shadow-[0_0_25px_rgba(34,197,94,0.2)]'
-                              : 'border-[#26262E]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-4 min-w-0">
-                            <div
-                              className={`w-12 h-12 rounded-2xl font-mono-tabular text-lg font-bold flex items-center justify-center shrink-0 ${
-                                idx === 0
-                                  ? 'bg-[#22C55E] text-[#0B0B0D]'
-                                  : 'bg-[#D9A05B] text-[#0B0B0D]'
-                              }`}
-                            >
-                              #{details.globalPosition}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="text-lg sm:text-xl font-bold text-[#F4F4F6] truncate">
-                                  {entry.clientName}
-                                </span>
-                                <span className="px-2 py-0.5 rounded bg-[#16161A] border border-[#26262E] font-mono-tabular text-xs text-[#D9A05B]">
-                                  {entry.ticketCode}
-                                </span>
-                              </div>
-                              <div className="text-xs sm:text-sm text-[#A1A1AA] truncate">
-                                Barbero: <strong className="text-[#D9A05B]">{entry.barberName}</strong> ·{' '}
-                                {entry.serviceName}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="text-right shrink-0">
-                            <div className="font-mono-tabular text-lg sm:text-xl font-bold text-[#22C55E]">
-                              ~{details.approxMinutes} min
-                            </div>
-                            <div className="text-[11px] font-mono-tabular text-[#A1A1AA]">
-                              {idx === 0 ? 'PRÓXIMO EN PASAR' : 'TIEMPO ESTIMADO'}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Esquina Inferior Derecha: Tarjeta de Código QR Dinámico para Escaneo en Sala */}
-              <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-r from-[#16161A] via-[#1C1C22] to-[#D9A05B]/20 border-2 border-[#D9A05B] flex flex-col sm:flex-row items-center justify-between gap-5">
-                <div className="space-y-1.5 text-center sm:text-left">
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular text-xs font-bold">
-                    <QrCode className="w-3.5 h-3.5" />
-                    <span>ESCANEA Y ÚNETE A LA FILA DESDE TU CELULAR</span>
-                  </div>
-                  <h3 className="font-display text-xl sm:text-2xl font-bold text-[#F4F4F6]">
-                    ¿Acabas de llegar a la barbería?
-                  </h3>
-                  <p className="text-xs sm:text-sm text-[#A1A1AA]">
-                    Apunta la cámara de tu teléfono al código QR para elegir barbero, guardar tu Ficha Capilar y recibir alerta por WhatsApp.
-                  </p>
-                </div>
-
-                <DynamicSvgQrCode value={qrJoinUrl} size={118} />
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 };

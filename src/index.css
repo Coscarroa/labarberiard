@@ -159,7 +159,8 @@
     box-shadow: 0 0 0 4px rgba(var(--chair-pulse-rgb, 217, 160, 91), 0.55);
   }
   .hud-ring-spin,
-  .hud-ring-pulse {
+  .hud-ring-pulse,
+  .tv-eq-bar {
     animation: none !important;
   }
 }
@@ -183,6 +184,61 @@
     opacity: 0.45;
     transform: scale(1.08);
   }
+}
+
+@keyframes tvEqBounceA {
+  0%,
+  100% {
+    transform: scaleY(0.28);
+  }
+  45% {
+    transform: scaleY(1);
+  }
+  75% {
+    transform: scaleY(0.55);
+  }
+}
+
+@keyframes tvEqBounceB {
+  0%,
+  100% {
+    transform: scaleY(0.88);
+  }
+  35% {
+    transform: scaleY(0.32);
+  }
+  70% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes tvEqBounceC {
+  0%,
+  100% {
+    transform: scaleY(0.42);
+  }
+  50% {
+    transform: scaleY(0.95);
+  }
+  80% {
+    transform: scaleY(0.26);
+  }
+}
+
+.tv-eq-bar {
+  transform-origin: bottom center;
+}
+
+.tv-eq-bar--1 {
+  animation: tvEqBounceA 0.95s ease-in-out infinite;
+}
+
+.tv-eq-bar--2 {
+  animation: tvEqBounceB 0.78s ease-in-out infinite;
+}
+
+.tv-eq-bar--3 {
+  animation: tvEqBounceC 1.08s ease-in-out infinite;
 }
 
 .hud-ring-spin {

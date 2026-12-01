@@ -16,6 +16,7 @@ import {
   LogOut,
   ShieldCheck,
   UserCheck,
+  Tv,
 } from 'lucide-react';
 import {
   BarberChairIcon,
@@ -53,6 +54,8 @@ export interface ResponsiveNavbarProps {
   onOpenPushHistoryModal: () => void;
   onSimulatePushNow: () => void;
   onJumpToBookingSection?: () => void;
+  tvDisplayOpen?: boolean;
+  onOpenTvDisplay?: () => void;
 }
 
 export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
@@ -70,6 +73,8 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
   onOpenLoyaltyModal,
   onOpenCartDrawer,
   onJumpToBookingSection,
+  tvDisplayOpen = false,
+  onOpenTvDisplay,
 }) => {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [tabletRailExpanded, setTabletRailExpanded] = useState(false);
@@ -77,6 +82,9 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
   const isBarberOrAdmin =
     activeSession?.role === 'barber' || activeSession?.role === 'admin';
   const isAdmin = activeSession?.role === 'admin';
+  // RBAC Guard estricto: Pantalla TV solo visible en DOM para 'admin' y 'tv_display'
+  const canAccessTvDisplay =
+    activeSession?.role === 'admin' || activeSession?.role === 'tv_display';
 
   // Pestañas públicas siempre visibles + pestañas internas estrictamente filtradas por Rol (RBAC)
   const allNavItems: Array<{
@@ -191,21 +199,48 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
             >
               {navItems.map((item) => {
                 const Icon = item.icon;
-                const isActive = activeView === item.id;
+                const isActive = activeView === item.id && !tvDisplayOpen;
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectView(item.id)}
-                    className={`min-h-[40px] px-3.5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
-                      isActive
-                        ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-[0_0_20px_rgba(217,160,91,0.3)] font-bold'
-                        : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-[#0B0B0D]/60'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" active={isActive} />
-                    <span>{item.label}</span>
-                  </button>
+                  <React.Fragment key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => onSelectView(item.id)}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+                        isActive
+                          ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-[0_0_20px_rgba(217,160,91,0.3)] font-bold'
+                          : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-[#0B0B0D]/60'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" active={isActive} />
+                      <span>{item.label}</span>
+                    </button>
+
+                    {/* Botón Pantalla TV ubicado junto a "Catálogo" (RBAC: solo admin y tv_display) */}
+                    {item.id === 'tienda' && canAccessTvDisplay && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenTvDisplay?.()}
+                        title="Abrir Pantalla TV de Sala de Espera"
+                        className={`min-h-[40px] px-3.5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap border ${
+                          tvDisplayOpen
+                            ? 'bg-[#22C55E] text-[#090A0F] border-[#22C55E] shadow-[0_0_20px_rgba(34,197,94,0.35)] font-bold'
+                            : 'bg-[#090A0F]/80 text-[#D9A05B] border-[#D9A05B]/45 hover:border-[#22C55E] hover:text-[#F4F4F6]'
+                        }`}
+                      >
+                        <Tv className="w-4 h-4 shrink-0" />
+                        <span>Pantalla TV</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-mono-tabular uppercase font-bold leading-none ${
+                            tvDisplayOpen
+                              ? 'bg-[#090A0F] text-[#22C55E]'
+                              : 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/40'
+                          }`}
+                        >
+                          TV
+                        </span>
+                      </button>
+                    )}
+                  </React.Fragment>
                 );
               })}
             </nav>
@@ -259,21 +294,37 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() =>
-                      onSelectView(
-                        activeSession.role === 'admin' ? 'admin' : 'barbero'
-                      )
-                    }
+                    onClick={() => {
+                      if (activeSession.role === 'admin') {
+                        onSelectView('admin');
+                      } else if (activeSession.role === 'barber') {
+                        onSelectView('barbero');
+                      } else if (activeSession.role === 'tv_display') {
+                        onOpenTvDisplay?.();
+                      }
+                    }}
                     title={`Sesión activa: ${activeSession.fullName}`}
                     className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#D9A05B]/15 border border-[#D9A05B] text-xs font-semibold text-[#D9A05B] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     {activeSession.role === 'admin' ? (
                       <ShieldCheck className="w-4 h-4 shrink-0" />
+                    ) : activeSession.role === 'tv_display' ? (
+                      <Tv className="w-4 h-4 shrink-0 text-[#22C55E]" />
                     ) : (
                       <UserCheck className="w-4 h-4 shrink-0" />
                     )}
-                    <span className="px-1.5 py-0.5 rounded bg-[#D9A05B] text-[#0B0B0D] text-[10px] font-mono-tabular uppercase font-bold">
-                      {activeSession.role === 'admin' ? 'Admin' : 'Barbero'}
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular uppercase font-bold ${
+                        activeSession.role === 'tv_display'
+                          ? 'bg-[#22C55E] text-[#090A0F]'
+                          : 'bg-[#D9A05B] text-[#0B0B0D]'
+                      }`}
+                    >
+                      {activeSession.role === 'admin'
+                        ? 'Admin'
+                        : activeSession.role === 'tv_display'
+                        ? 'TV'
+                        : 'Barbero'}
                     </span>
                   </button>
                   <button
@@ -307,32 +358,60 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
           <div className="max-w-7xl mx-auto px-4 py-2 flex items-center justify-between gap-2 overflow-x-auto snap-x">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const isActive = activeView === item.id;
+              const isActive = activeView === item.id && !tvDisplayOpen;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectView(item.id)}
-                  className={`min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 shrink-0 snap-start cursor-pointer ${
-                    isActive
-                      ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-md font-bold'
-                      : 'bg-[#16161A] text-[#A1A1AA] border border-[#26262E] hover:text-[#F4F4F6]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" active={isActive} />
-                  <div className="text-left">
-                    <div>{item.label}</div>
-                    {tabletRailExpanded && (
-                      <div
-                        className={`text-[10px] font-normal ${
-                          isActive ? 'text-[#0B0B0D]/80' : 'text-[#71717A]'
-                        }`}
-                      >
-                        {item.description}
+                <React.Fragment key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectView(item.id)}
+                    className={`min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 shrink-0 snap-start cursor-pointer ${
+                      isActive
+                        ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-md font-bold'
+                        : 'bg-[#16161A] text-[#A1A1AA] border border-[#26262E] hover:text-[#F4F4F6]'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" active={isActive} />
+                    <div className="text-left">
+                      <div>{item.label}</div>
+                      {tabletRailExpanded && (
+                        <div
+                          className={`text-[10px] font-normal ${
+                            isActive ? 'text-[#0B0B0D]/80' : 'text-[#71717A]'
+                          }`}
+                        >
+                          {item.description}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+
+                  {item.id === 'tienda' && canAccessTvDisplay && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTvDisplay?.()}
+                      className={`min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 shrink-0 snap-start cursor-pointer border ${
+                        tvDisplayOpen
+                          ? 'bg-[#22C55E] text-[#090A0F] border-[#22C55E] shadow-md font-bold'
+                          : 'bg-[#14151D] text-[#D9A05B] border-[#D9A05B]/45 hover:border-[#22C55E]'
+                      }`}
+                    >
+                      <Tv className="w-4 h-4 shrink-0" />
+                      <div className="text-left">
+                        <div className="flex items-center gap-1.5">
+                          <span>Pantalla TV</span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#22C55E]/15 text-[#22C55E] text-[9px] font-mono-tabular uppercase font-bold">
+                            TV
+                          </span>
+                        </div>
+                        {tabletRailExpanded && (
+                          <div className="text-[10px] font-normal text-[#71717A]">
+                            Sala de espera en pantalla completa
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                </button>
+                    </button>
+                  )}
+                </React.Fragment>
               );
             })}
           </div>
@@ -346,19 +425,25 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
         aria-label="Navegación Inferior Móvil"
         className="md:hidden fixed bottom-0 inset-x-0 z-50 backdrop-blur-xl bg-[#0B0B0D]/95 border-t border-[#26262E] px-2 py-1.5 safe-area-bottom shadow-[0_-10px_30px_rgba(0,0,0,0.65)]"
       >
-        <div className="grid grid-cols-5 gap-1 max-w-md mx-auto">
+        <div
+          className={`grid ${
+            canAccessTvDisplay ? 'grid-cols-6' : 'grid-cols-5'
+          } gap-1 max-w-md mx-auto`}
+        >
           <button
             type="button"
             onClick={handleBookNowClick}
             className={`min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-              activeView === 'cliente' && !mobileDrawerOpen
+              activeView === 'cliente' && !mobileDrawerOpen && !tvDisplayOpen
                 ? 'text-[#D9A05B] bg-[#D9A05B]/12 font-bold'
                 : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
             }`}
           >
             <BarberChairIcon
               className="w-5 h-5"
-              active={activeView === 'cliente' && !mobileDrawerOpen}
+              active={
+                activeView === 'cliente' && !mobileDrawerOpen && !tvDisplayOpen
+              }
             />
             <span className="text-[10px] leading-none">Reservar</span>
           </button>
@@ -370,14 +455,16 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
               setMobileDrawerOpen(false);
             }}
             className={`min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-              activeView === 'tryon' && !mobileDrawerOpen
+              activeView === 'tryon' && !mobileDrawerOpen && !tvDisplayOpen
                 ? 'text-[#D9A05B] bg-[#D9A05B]/12 font-bold'
                 : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
             }`}
           >
             <StraightRazorMirrorIcon
               className="w-5 h-5"
-              active={activeView === 'tryon' && !mobileDrawerOpen}
+              active={
+                activeView === 'tryon' && !mobileDrawerOpen && !tvDisplayOpen
+              }
             />
             <span className="text-[10px] leading-none">Try-On IA</span>
           </button>
@@ -389,14 +476,16 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
               setMobileDrawerOpen(false);
             }}
             className={`min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-              activeView === 'perfil' && !mobileDrawerOpen
+              activeView === 'perfil' && !mobileDrawerOpen && !tvDisplayOpen
                 ? 'text-[#D9A05B] bg-[#D9A05B]/12 font-bold'
                 : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
             }`}
           >
             <ClipperCalendarIcon
               className="w-5 h-5"
-              active={activeView === 'perfil' && !mobileDrawerOpen}
+              active={
+                activeView === 'perfil' && !mobileDrawerOpen && !tvDisplayOpen
+              }
             />
             <span className="text-[10px] leading-none">Mi Ficha</span>
           </button>
@@ -408,17 +497,41 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
               setMobileDrawerOpen(false);
             }}
             className={`min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-              activeView === 'tienda' && !mobileDrawerOpen
+              activeView === 'tienda' && !mobileDrawerOpen && !tvDisplayOpen
                 ? 'text-[#D9A05B] bg-[#D9A05B]/12 font-bold'
                 : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
             }`}
           >
             <ScissorsCombIcon
               className="w-5 h-5"
-              active={activeView === 'tienda' && !mobileDrawerOpen}
+              active={
+                activeView === 'tienda' && !mobileDrawerOpen && !tvDisplayOpen
+              }
             />
             <span className="text-[10px] leading-none">Catálogo</span>
           </button>
+
+          {/* Botón Pantalla TV junto a Catálogo en Móvil (RBAC estricto: solo admin y tv_display) */}
+          {canAccessTvDisplay && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileDrawerOpen(false);
+                onOpenTvDisplay?.();
+              }}
+              className={`min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer relative ${
+                tvDisplayOpen
+                  ? 'text-[#22C55E] bg-[#22C55E]/15 font-bold'
+                  : 'text-[#D9A05B] hover:text-[#F4F4F6]'
+              }`}
+            >
+              <span className="absolute top-1 right-1.5 w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
+              <Tv className="w-5 h-5" />
+              <span className="text-[10px] leading-none whitespace-nowrap">
+                Pantalla TV
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -470,7 +583,12 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                     {activeSession.fullName}
                   </h3>
                   <p className="text-xs text-[#D9A05B] font-mono-tabular uppercase">
-                    Rol: {activeSession.role === 'admin' ? 'Administrador' : 'Barbero'}
+                    Rol:{' '}
+                    {activeSession.role === 'admin'
+                      ? 'Administrador'
+                      : activeSession.role === 'tv_display'
+                      ? 'Pantalla TV'
+                      : 'Barbero'}
                   </p>
                 </div>
               </div>
@@ -485,6 +603,32 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
             </div>
 
             <div className="space-y-2.5">
+              {canAccessTvDisplay && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    onOpenTvDisplay?.();
+                  }}
+                  className="w-full min-h-[56px] p-4 rounded-2xl border border-[#22C55E]/50 bg-[#22C55E]/10 text-left flex items-center justify-between transition-all cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-10 h-10 rounded-xl bg-[#22C55E]/20 text-[#22C55E] flex items-center justify-center">
+                      <Tv className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-[#F4F4F6]">
+                        Pantalla TV · Sala de Espera
+                      </div>
+                      <div className="text-xs text-[#A1A1AA]">
+                        Proyección en vivo a pantalla completa
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-5 h-5 text-[#22C55E]" />
+                </button>
+              )}
+
               {isBarberOrAdmin && (
                 <button
                   type="button"
