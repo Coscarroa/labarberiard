@@ -39,6 +39,9 @@ import {
   FileText,
   Tv,
   QrCode,
+  ArrowUpDown,
+  Filter,
+  Megaphone,
 } from 'lucide-react';
 import { HairTryOnWizard } from './components/HairTryOnWizard';
 import { BookingPayload } from './types/hairstyle';
@@ -50,12 +53,30 @@ import { WalkInQueueModule } from './components/WalkInQueueModule';
 import { ClientHairProfile } from './components/ClientHairProfile';
 import { ClientsCrudModule } from './components/ClientsCrudModule';
 import { BoothRentTracker } from './components/BoothRentTracker';
+import { AgendaRevenueBarChart } from './components/AgendaRevenueBarChart';
+import {
+  FuturisticFloorPlan,
+  FloorZoneLabel,
+  INITIAL_FLOOR_ZONES,
+  loadFloorZones,
+  saveFloorZones,
+} from './components/FuturisticFloorPlan';
+import {
+  SponsoredShowcaseStrip,
+  SponsoredMonetizationAdmin,
+  loadSponsoredPlacements,
+  SPONSORED_SYNC_EVENT,
+} from './components/SponsoredMonetizationModule';
 import {
   QuickQrScannerModal,
   QuickScanActionMode,
   QuickScanCompletedPayload,
 } from './components/QuickQrScannerModal';
-import { ClientTechnicalHairSpec } from './types/operations1099';
+import {
+  ClientTechnicalHairSpec,
+  STORAGE_KEYS_1099,
+} from './types/operations1099';
+import type { ScrantonLedgerEntry } from './types/scrantonTax';
 import {
   checkInClientToWalkInQueue,
   loadClientsDirectory,
@@ -159,11 +180,13 @@ const BRAND_NAME = 'LA BARBERÍA RD · CABALLERO LAB';
 const POINTS_PER_DOLLAR = 10;
 const FREE_SHIPPING_THRESHOLD = 85;
 const SHIPPING_COST = 9;
+const PA_SALES_TAX_RATE = 0.06; // 6.0% PA Sales Tax (Lackawanna County) solo en productos físicos
 const MASTER_ADMIN_USERNAME = 'AdminBarberia';
 
 const USERS_STORAGE_KEY = 'rd_barber_rbac_users_v5';
 const SESSION_STORAGE_KEY = 'rd_barber_active_session_v5';
 const SCHEDULE_CONFIG_STORAGE_KEY = 'rd_barber_work_schedule_v5';
+const CHAIRS_STORAGE_KEY = 'rd_barber_chairs_v5';
 
 const WEEK_DAYS = [
   { date: '2026-11-24', dayLabel: 'Lun 24 Nov', shortDay: 'Lunes', code: 'Lun' },
@@ -193,8 +216,8 @@ const INITIAL_CHAIRS: BarberChair[] = [
     nickname: 'Starlin',
     specialty: 'Taper Fade, Rizos & Textura Urbana',
     status: 'ocupado',
-    x: 50,
-    y: 34,
+    x: 20,
+    y: 68,
   },
   {
     id: 'chair-3',
@@ -203,8 +226,8 @@ const INITIAL_CHAIRS: BarberChair[] = [
     nickname: 'Wilkin',
     specialty: 'Ritual de Barba Imperial & Vapor Caliente',
     status: 'libre',
-    x: 80,
-    y: 34,
+    x: 48,
+    y: 24,
   },
   {
     id: 'chair-4',
@@ -213,8 +236,8 @@ const INITIAL_CHAIRS: BarberChair[] = [
     nickname: 'Jordy',
     specialty: 'Corte Ejecutivo a Tijera & Cejas a Navaja',
     status: 'ocupado',
-    x: 34,
-    y: 66,
+    x: 76,
+    y: 24,
   },
   {
     id: 'chair-5',
@@ -223,8 +246,8 @@ const INITIAL_CHAIRS: BarberChair[] = [
     nickname: 'Brailyn',
     specialty: 'Low Fade, Diseño & Pigmentación Natural',
     status: 'fuera',
-    x: 66,
-    y: 66,
+    x: 54,
+    y: 62,
   },
 ];
 
@@ -645,17 +668,28 @@ export default function App() {
     return INITIAL_WORK_SCHEDULE;
   });
 
-  // Sillas y plano de la barbería
+  // Sillas y plano arquitectónico 2D futurista de la barbería (distribución en "L")
   const [chairs, setChairs] = useState<BarberChair[]>(() => {
     try {
-      const saved = localStorage.getItem('rd_barber_chairs_v4');
+      const saved = localStorage.getItem(CHAIRS_STORAGE_KEY);
       if (saved) return JSON.parse(saved);
     } catch {}
     return INITIAL_CHAIRS;
   });
 
-  const [draggingChairId, setDraggingChairId] = useState<string | null>(null);
-  const adminFloorPlanRef = useRef<HTMLDivElement | null>(null);
+  const [floorZones, setFloorZones] = useState<FloorZoneLabel[]>(() =>
+    loadFloorZones()
+  );
+  const [newZoneLabel, setNewZoneLabel] = useState('');
+  const [newZoneAccent, setNewZoneAccent] = useState<'gold' | 'emerald' | 'slate'>(
+    'gold'
+  );
+
+  // Impresiones patrocinadas reales (IntersectionObserver en SponsoredMonetizationModule)
+  const [sponsoredLiveImpressions, setSponsoredLiveImpressions] = useState<number>(
+    () =>
+      loadSponsoredPlacements().reduce((acc, slot) => acc + slot.impressions, 0)
+  );
 
   // Web Push Notifications & Real-Time Chair Alert State
   const [pushPermission, setPushPermission] = useState<
@@ -704,6 +738,23 @@ export default function App() {
   });
 
   const [calendarBarberFilter, setCalendarBarberFilter] = useState<string>('todos');
+  const [calendarSortBy, setCalendarSortBy] = useState<
+    'time_asc' | 'time_desc' | 'client_asc' | 'client_desc' | 'status' | 'price_desc'
+  >('time_asc');
+
+  // Pulso/Pop CSS en los nodos .barber-chair-node cuando cambia el estado de una silla
+  const [pulsingChairStatus, setPulsingChairStatus] = useState<
+    Record<string, { status: ChairStatus; pulseId: number }>
+  >({});
+  const chairPulseTimersRef = useRef<Record<string, number>>({});
+
+  React.useEffect(() => {
+    return () => {
+      Object.values(chairPulseTimersRef.current).forEach((timerId) => {
+        window.clearTimeout(timerId);
+      });
+    };
+  }, []);
 
   // En Vista B (Módulo de Barberos), si entra un Admin puede inspeccionar cualquier silla;
   // si entra un Barbero ve estrictamente su silla asignada.
@@ -880,7 +931,7 @@ export default function App() {
     }
 
     const handleStorageSync = (e: StorageEvent) => {
-      if (e.key === 'rd_barber_chairs_v4' && e.newValue) {
+      if (e.key === CHAIRS_STORAGE_KEY && e.newValue) {
         try {
           setChairs(JSON.parse(e.newValue));
         } catch {}
@@ -891,7 +942,13 @@ export default function App() {
         } catch {}
       }
     };
+    const handleSponsoredSync = () => {
+      setSponsoredLiveImpressions(
+        loadSponsoredPlacements().reduce((acc, slot) => acc + slot.impressions, 0)
+      );
+    };
     window.addEventListener('storage', handleStorageSync);
+    window.addEventListener(SPONSORED_SYNC_EVENT, handleSponsoredSync);
 
     return () => {
       unsubscribeCrossTab();
@@ -899,6 +956,7 @@ export default function App() {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
       window.removeEventListener('storage', handleStorageSync);
+      window.removeEventListener(SPONSORED_SYNC_EVENT, handleSponsoredSync);
     };
   }, []);
 
@@ -927,9 +985,13 @@ export default function App() {
 
   React.useEffect(() => {
     try {
-      localStorage.setItem('rd_barber_chairs_v4', JSON.stringify(chairs));
+      localStorage.setItem(CHAIRS_STORAGE_KEY, JSON.stringify(chairs));
     } catch {}
   }, [chairs]);
+
+  React.useEffect(() => {
+    saveFloorZones(floorZones);
+  }, [floorZones]);
 
   React.useEffect(() => {
     try {
@@ -1213,6 +1275,26 @@ export default function App() {
       prev.map((c) => (c.id === chairId ? { ...c, status: nextStatus } : c))
     );
 
+    // Disparar animación CSS sutil (pop + pulse) en .barber-chair-node al cambiar estado
+    if (prevStatus !== nextStatus) {
+      if (chairPulseTimersRef.current[chairId]) {
+        window.clearTimeout(chairPulseTimersRef.current[chairId]);
+      }
+      const pulseId = Date.now();
+      setPulsingChairStatus((prev) => ({
+        ...prev,
+        [chairId]: { status: nextStatus, pulseId },
+      }));
+      chairPulseTimersRef.current[chairId] = window.setTimeout(() => {
+        setPulsingChairStatus((prev) => {
+          if (prev[chairId]?.pulseId !== pulseId) return prev;
+          const next = { ...prev };
+          delete next[chairId];
+          return next;
+        });
+      }, 950);
+    }
+
     const isWatchedOrSelected =
       watchedChairIds.includes(chairId) || bookingForm.chairId === chairId;
 
@@ -1248,33 +1330,42 @@ export default function App() {
   // =========================================================================
   // EDITOR DRAG & DROP DEL MAPA (EXCLUSIVO DE VISTA C: ADMIN)
   // =========================================================================
-  const handleAdminChairPointerDown = (
-    e: React.PointerEvent,
-    chairId: string
-  ) => {
-    e.preventDefault();
-    e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    setDraggingChairId(chairId);
-  };
-
-  const handleAdminFloorPointerMove = (e: React.PointerEvent) => {
-    if (!draggingChairId || !adminFloorPlanRef.current) return;
-    const rect = adminFloorPlanRef.current.getBoundingClientRect();
-    const rawX = ((e.clientX - rect.left) / rect.width) * 100;
-    const rawY = ((e.clientY - rect.top) / rect.height) * 100;
-    const clampedX = Math.max(10, Math.min(90, Math.round(rawX)));
-    const clampedY = Math.max(16, Math.min(84, Math.round(rawY)));
-
+  const handleMoveChair = (chairId: string, x: number, y: number) => {
     setChairs((prev) =>
-      prev.map((c) =>
-        c.id === draggingChairId ? { ...c, x: clampedX, y: clampedY } : c
-      )
+      prev.map((c) => (c.id === chairId ? { ...c, x, y } : c))
     );
   };
 
-  const handleAdminFloorPointerUp = () => {
-    if (draggingChairId) setDraggingChairId(null);
+  const handleDeleteChair = (chairId: string) => {
+    setChairs((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((c) => c.id !== chairId);
+    });
+  };
+
+  const handleAddFloorZone = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newZoneLabel.trim();
+    if (!clean) return;
+    const nextZone: FloorZoneLabel = {
+      id: `zone-${Date.now()}`,
+      label: clean,
+      x: 50,
+      y: 80,
+      accent: newZoneAccent,
+    };
+    setFloorZones((prev) => [...prev, nextZone]);
+    setNewZoneLabel('');
+  };
+
+  const handleMoveFloorZone = (zoneId: string, x: number, y: number) => {
+    setFloorZones((prev) =>
+      prev.map((z) => (z.id === zoneId ? { ...z, x, y } : z))
+    );
+  };
+
+  const handleDeleteFloorZone = (zoneId: string) => {
+    setFloorZones((prev) => prev.filter((z) => z.id !== zoneId));
   };
 
   const handleAddChair = (e: React.FormEvent) => {
@@ -1290,7 +1381,7 @@ export default function App() {
       specialty:
         newBarberSpecialty.trim() || 'Degradado & Cerquillo a Navaja',
       status: 'libre',
-      x: 50,
+      x: 54,
       y: 50,
     };
     setChairs((prev) => [...prev, newChair]);
@@ -1299,6 +1390,7 @@ export default function App() {
 
   const handleResetFloorPlan = () => {
     setChairs(INITIAL_CHAIRS);
+    setFloorZones(INITIAL_FLOOR_ZONES);
   };
 
   // =========================================================================
@@ -1794,7 +1886,12 @@ export default function App() {
     vipTier.freeShippingAlways || discountedSubtotal >= FREE_SHIPPING_THRESHOLD;
   const shippingFee =
     discountedSubtotal === 0 ? 0 : freeShippingUnlocked ? 0 : SHIPPING_COST;
-  const cartFinalTotal = Number((discountedSubtotal + shippingFee).toFixed(2));
+  const paSalesTaxUsd = Number(
+    (discountedSubtotal * PA_SALES_TAX_RATE).toFixed(2)
+  );
+  const cartFinalTotal = Number(
+    (discountedSubtotal + paSalesTaxUsd + shippingFee).toFixed(2)
+  );
   const pointsToEarnInCart = Math.round(discountedSubtotal * POINTS_PER_DOLLAR);
 
   const addProductToCart = (productId: string) => {
@@ -1837,13 +1934,42 @@ export default function App() {
     const orderCode = `ORD-${Math.floor(10000 + Math.random() * 90000)}`;
     const newBalance = loyaltyPoints - pointsUsed + pointsToEarnInCart;
     const newTier = calculateVipTier(newBalance);
+    const itemsSummary = detailedCart
+      .map((i) => `${i.quantity}x ${i.name}`)
+      .join(' + ');
+
+    // Sincronización automática con el libro contable fiscal de Scranton, PA (PA Sales Tax 6.0%)
+    try {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const month = new Date().getMonth();
+      const quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4' =
+        month < 3 ? 'Q1' : month < 6 ? 'Q2' : month < 9 ? 'Q3' : 'Q4';
+      const existingRaw = localStorage.getItem(STORAGE_KEYS_1099.SCRANTON_LEDGER);
+      const existingEntries: ScrantonLedgerEntry[] = existingRaw
+        ? JSON.parse(existingRaw)
+        : [];
+      const newLedgerEntry: ScrantonLedgerEntry = {
+        id: `led-store-${Date.now()}`,
+        date: todayIso,
+        quarter,
+        type: 'product_sale',
+        description: `Tienda Grooming (${orderCode}) · ${itemsSummary}`,
+        amountUsd: discountedSubtotal,
+        salesTaxCollectedUsd: paSalesTaxUsd,
+      };
+      localStorage.setItem(
+        STORAGE_KEYS_1099.SCRANTON_LEDGER,
+        JSON.stringify([newLedgerEntry, ...existingEntries])
+      );
+      window.dispatchEvent(new Event('rd-scranton-ledger-updated'));
+    } catch {}
 
     setLoyaltyPoints(newBalance);
     setLoyaltyHistory((prev) => [
       {
         id: `lh-${Date.now()}`,
         date: '2026-11-30',
-        description: `Compra Tienda (${vipTier.name} VIP)${
+        description: `Compra Tienda (${vipTier.name} VIP · PA Sales Tax 6%)${
           pointsUsed ? ' · Canje 500 pts' : ''
         }`,
         pointsDelta: pointsToEarnInCart - pointsUsed,
@@ -1861,9 +1987,7 @@ export default function App() {
       type: 'pedido',
       code: orderCode,
       customerName: shippingData.name.trim(),
-      summaryTitle: detailedCart
-        .map((i) => `${i.quantity}x ${i.name}`)
-        .join(' + '),
+      summaryTitle: `${itemsSummary} · PA Sales Tax 6%: $${paSalesTaxUsd.toFixed(2)}`,
       totalPaid: cartFinalTotal,
       vipDiscountSaved: vipAutoDiscount,
       vipTierName: vipTier.name,
@@ -2084,6 +2208,7 @@ export default function App() {
             <WalkInQueueModule
               brandName={BRAND_NAME}
               chairs={chairs}
+              floorZones={floorZones}
               services={services}
               isStaffAuthenticated={Boolean(activeSession)}
               staffRole={activeSession?.role}
@@ -2103,32 +2228,32 @@ export default function App() {
               onCloseTvMode={() => setGlobalTvModeOpen(false)}
             />
 
-            {/* EXPERIENCIA UNIFICADA: MAPA VISUAL DE SILLAS (SOLO LECTURA) + FORMULARIO ÚNICO EN 3 PASOS */}
+            {/* EXPERIENCIA UNIFICADA: MAPA ARQUITECTÓNICO 2D FUTURISTA + FORMULARIO ÚNICO EN 3 PASOS */}
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* Columna Izquierda (7 Cols): Mapa Visual de Sillas en Modo Solo Lectura para Cliente */}
-              <div className="lg:col-span-7 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+              {/* Columna Izquierda (7 Cols): Mapa Arquitectónico 2D Animado para Cliente */}
+              <div className="lg:col-span-7 bg-[#14151D] border border-[#26262E] rounded-3xl p-5 sm:p-8 shadow-2xl space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#26262E]">
                   <div>
                     <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
-                      PLANO EN TIEMPO REAL · SELECCIÓN DIRECTA
+                      PLANO ARQUITECTÓNICO 2D EN VIVO · SCRANTON, PA
                     </span>
                     <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6] mt-1">
-                      Mapa Visual de Sillas
+                      Mapa Visual de Estaciones
                     </h2>
                     <p className="text-xs text-[#A1A1AA] mt-1">
-                      Haz clic en cualquier silla para elegir a tu barbero. Si una silla está en corte, puedes activar un aviso para enterarte cuando quede libre.
+                      Toca cualquier estación HUD para elegir tu barbero. Si está en corte, pulsa la campana para recibir alerta al liberarse.
                     </p>
                   </div>
 
                   {/* Leyenda clara de estados */}
-                  <div className="flex flex-wrap items-center gap-3 text-xs bg-[#0B0B0D] px-4 py-2.5 rounded-2xl border border-[#26262E] shrink-0">
+                  <div className="flex flex-wrap items-center gap-3 text-xs bg-[#090A0F] px-4 py-2.5 rounded-2xl border border-[#26262E] shrink-0">
                     <span className="flex items-center gap-1.5 text-[#22c55e] font-semibold">
                       <span className="w-2.5 h-2.5 rounded-full bg-[#22c55e]" />
                       Libre
                     </span>
                     <span className="flex items-center gap-1.5 text-[#f59e0b] font-semibold">
                       <span className="w-2.5 h-2.5 rounded-full bg-[#f59e0b]" />
-                      Ocupado
+                      En Corte
                     </span>
                     <span className="flex items-center gap-1.5 text-[#ef4444] font-semibold">
                       <span className="w-2.5 h-2.5 rounded-full bg-[#ef4444]" />
@@ -2137,95 +2262,20 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Lienzo del Plano de la Barbería (Modo Solo Lectura para Cliente) */}
-                <div
-                  className="barber-floor-canvas bg-[#0B0B0D] border border-[#26262E] rounded-2xl"
-                  style={{
-                    backgroundImage:
-                      'linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px)',
-                    backgroundSize: '36px 36px',
+                {/* Plano 2D Futurista en "L" con espejos iluminados, recepción, lounge y nodos HUD */}
+                <FuturisticFloorPlan
+                  chairs={chairs}
+                  zones={floorZones}
+                  mode="client"
+                  selectedChairId={bookingForm.chairId}
+                  watchedChairIds={watchedChairIds}
+                  pulsingChairStatus={pulsingChairStatus}
+                  onSelectChair={(chairId) => {
+                    setBookingForm((prev) => ({ ...prev, chairId }));
+                    setBookingFeedback(null);
                   }}
-                >
-                  <div className="absolute top-3 left-3 px-3 py-1.5 bg-[#16161A]/90 border border-[#26262E] rounded-xl text-[11px] text-[#A1A1AA]">
-                    Recepción &amp; Lounge
-                  </div>
-                  <div className="absolute top-3 right-3 px-3 py-1.5 bg-[#16161A]/90 border border-[#26262E] rounded-xl text-[11px] text-[#A1A1AA]">
-                    Zona Vapor &amp; Toalla Caliente
-                  </div>
-                  <div className="absolute bottom-3 left-3 right-3 px-4 py-2 bg-[#16161A]/90 border border-[#26262E] rounded-xl flex items-center justify-between text-[11px] text-[#A1A1AA]">
-                    <span className="truncate">
-                      Sala VIP · Selecciona tu estación favorita tocando la tarjeta
-                    </span>
-                    <span className="font-mono-tabular text-[#D9A05B] shrink-0 ml-2">
-                      {chairs.filter((c) => c.status === 'libre').length} disponibles ahora
-                    </span>
-                  </div>
-
-                  {chairs.map((chair) => {
-                    const meta = getStatusMeta(chair.status);
-                    const isSelected = bookingForm.chairId === chair.id;
-                    const isWatched = watchedChairIds.includes(chair.id);
-
-                    return (
-                      <div
-                        key={chair.id}
-                        onClick={() => {
-                          setBookingForm((prev) => ({
-                            ...prev,
-                            chairId: chair.id,
-                          }));
-                          setBookingFeedback(null);
-                        }}
-                        style={{
-                          left: `${chair.x}%`,
-                          top: `${chair.y}%`,
-                        }}
-                        className={`barber-chair-node p-3 rounded-2xl bg-[#16161A] border-2 transition-all cursor-pointer hover:bg-[#1E1E24] ${
-                          meta.borderClass
-                        } ${
-                          isSelected
-                            ? 'ring-4 ring-[#D9A05B]/45 shadow-[0_0_25px_rgba(217,160,91,0.25)]'
-                            : ''
-                        }`}
-                      >
-                        <div className="flex items-center justify-between text-[11px] font-mono-tabular mb-1">
-                          <span className="font-bold text-[#F4F4F6]">
-                            SILLA #0{chair.number}
-                          </span>
-                          <span className={`font-semibold ${meta.textClass}`}>
-                            {meta.shortLabel}
-                          </span>
-                        </div>
-                        <div className="text-xs font-bold text-[#F4F4F6] truncate">
-                          {chair.barberName}
-                        </div>
-                        <div className="text-[10px] text-[#A1A1AA] truncate mb-1.5">
-                          {chair.specialty}
-                        </div>
-
-                        {chair.status === 'ocupado' && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleWatchChairPush(chair.id);
-                            }}
-                            className={`w-full min-h-[32px] py-1 px-2.5 rounded-lg text-[10px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                              isWatched
-                                ? 'bg-[#D9A05B] text-[#0B0B0D]'
-                                : 'bg-[#0B0B0D] text-[#D9A05B] border border-[#D9A05B]/60'
-                            }`}
-                          >
-                            <BellRing className="w-3 h-3 shrink-0" />
-                            <span className="truncate">
-                              {isWatched ? 'Aviso Activo' : 'Avisar al liberar'}
-                            </span>
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                  onToggleWatchChair={(chairId) => toggleWatchChairPush(chairId)}
+                />
 
                 {/* Tarjeta Resumen del Barbero Seleccionado en el Mapa */}
                 <div className="p-5 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -2553,6 +2603,11 @@ export default function App() {
                 </span>
               </button>
             </section>
+
+            {/* ESPACIOS PATROCINADOS LOCALES (MONETIZACIÓN POR IMPRESIONES REALES E INTERACCIÓN) */}
+            <SponsoredShowcaseStrip
+              onNavigateInternal={() => setActiveView('tienda')}
+            />
           </div>
         )}
 
@@ -2949,6 +3004,64 @@ export default function App() {
                       <span className="w-4 h-4 rounded-full bg-current shrink-0" />
                     </button>
                   </div>
+
+                  {/* Botón Táctil Directo de Difusión WhatsApp cuando el Barbero Libera su Silla */}
+                  <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-[#090A0F] border border-[#22C55E]/35">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-bold text-[#F4F4F6] flex items-center gap-2">
+                        <Megaphone className="w-4 h-4 text-[#22C55E] shrink-0" />
+                        <span>Difusión Rápida de Silla Libre (Scranton, PA)</span>
+                      </div>
+                      <p className="text-[11px] text-[#A1A1AA]">
+                        Marca la Silla #0{activeBarberChair.number} como Libre y envía aviso instantáneo por WhatsApp a tus clientes frecuentes o lista de difusión.
+                      </p>
+                    </div>
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(
+                        `💈 ¡Silla #0${activeBarberChair.number} LIBRE ahora en ${BRAND_NAME} (Scranton, PA)! Soy ${activeBarberChair.barberName}. Ven directo sin espera o reserva tu turno en línea.`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        if (activeBarberChair.status !== 'libre') {
+                          handleUpdateChairStatus(activeBarberChair.id, 'libre');
+                        }
+                      }}
+                      className="min-h-[48px] px-5 py-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#090A0F] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shrink-0 transition-colors shadow-[0_0_20px_rgba(34,197,94,0.28)]"
+                    >
+                      <MessageSquare className="w-4 h-4 shrink-0" />
+                      <span>Avisar silla libre por WhatsApp</span>
+                    </a>
+                  </div>
+
+                  {/* Mapa Arquitectónico 2D en Vivo de Estaciones */}
+                  <div className="pt-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono-tabular uppercase tracking-wider text-[#A1A1AA]">
+                        Plano Arquitectónico 2D en Vivo (Pulsa tu silla para rotar estado)
+                      </span>
+                      <span className="text-[11px] font-mono-tabular text-[#D9A05B]">
+                        Tu estación: Silla #0{activeBarberChair.number}
+                      </span>
+                    </div>
+
+                    <FuturisticFloorPlan
+                      chairs={chairs}
+                      zones={floorZones}
+                      mode="barber"
+                      compact={true}
+                      activeBarberChairId={activeBarberChair.id}
+                      pulsingChairStatus={pulsingChairStatus}
+                      onCycleChairStatus={(chairId, nextStatus) => {
+                        if (
+                          chairId === activeBarberChair.id ||
+                          activeSession.role === 'admin'
+                        ) {
+                          handleUpdateChairStatus(chairId, nextStatus);
+                        }
+                      }}
+                    />
+                  </div>
                 </div>
               </section>
 
@@ -3120,6 +3233,7 @@ export default function App() {
               <WalkInQueueModule
                 brandName={BRAND_NAME}
                 chairs={chairs}
+                floorZones={floorZones}
                 services={services}
                 isStaffAuthenticated={true}
                 staffRole={activeSession.role}
@@ -3704,117 +3818,179 @@ export default function App() {
             )}
 
             {/* =================================================================
-                SUB-MÓDULO 2: CONFIGURACIÓN DEL MAPA DE LA BARBERÍA (DRAG & DROP)
+                SUB-MÓDULO 2: CONFIGURACIÓN DEL MAPA ARQUITECTÓNICO 2D (DRAG & DROP + GUÍAS LÁSER)
                ================================================================= */}
             {adminSubTab === 'mapa' && (
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                <div className="lg:col-span-8 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
+                <div className="lg:col-span-8 bg-[#14151D] border border-[#26262E] rounded-3xl p-5 sm:p-8 shadow-2xl space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#26262E]">
                     <div>
                       <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
-                        EDITOR INTERACTIVO DRAG &amp; DROP
+                        EDITOR ARQUITECTÓNICO 2D · DRAG &amp; DROP + GUÍAS LÁSER (±2%)
                       </span>
                       <h2 className="font-display text-2xl font-bold text-[#F4F4F6] mt-1">
-                        Distribución de Sillas en el Plano
+                        Distribución de Sillas &amp; Zonas en Plano &ldquo;L&rdquo;
                       </h2>
                       <p className="text-xs text-[#A1A1AA]">
-                        Arrastra cualquier estación para reubicarla. Los cambios se guardan en tiempo real para la vista de clientes.
+                        Arrastra cualquier silla o etiqueta de zona para alinearla con precisión. Se sincroniza al instante con Cliente, Barbero y Modo TV.
                       </p>
                     </div>
 
                     <button
                       type="button"
                       onClick={handleResetFloorPlan}
-                      className="min-h-[42px] px-4 py-2 text-xs font-semibold bg-[#0B0B0D] text-[#A1A1AA] hover:text-[#F4F4F6] border border-[#26262E] hover:border-[#D9A05B] rounded-xl flex items-center gap-2 cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#090A0F] text-[#A1A1AA] hover:text-[#F4F4F6] border border-[#26262E] hover:border-[#D9A05B] rounded-xl flex items-center gap-2 cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5 text-[#D9A05B]" />
-                      <span>Reiniciar Plano Original</span>
+                      <span>Restaurar Plano &ldquo;L&rdquo;</span>
                     </button>
                   </div>
 
-                  <div
-                    ref={adminFloorPlanRef}
-                    onPointerMove={handleAdminFloorPointerMove}
-                    onPointerUp={handleAdminFloorPointerUp}
-                    className="barber-floor-canvas bg-[#0B0B0D] border-2 border-dashed border-[#D9A05B]/50 rounded-2xl"
-                    style={{
-                      backgroundImage:
-                        'linear-gradient(to right, rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.04) 1px, transparent 1px)',
-                      backgroundSize: '36px 36px',
-                    }}
-                  >
-                    {chairs.map((chair) => {
-                      const meta = getStatusMeta(chair.status);
-                      return (
-                        <div
-                          key={chair.id}
-                          onPointerDown={(e) =>
-                            handleAdminChairPointerDown(e, chair.id)
-                          }
-                          style={{
-                            left: `${chair.x}%`,
-                            top: `${chair.y}%`,
-                          }}
-                          className={`barber-chair-node p-3 rounded-2xl bg-[#16161A] border-2 ${meta.borderClass} cursor-grab active:cursor-grabbing ring-2 ring-[#D9A05B]/40`}
-                        >
-                          <div className="flex items-center justify-between text-[11px] font-mono-tabular mb-1">
-                            <span className="font-bold text-[#F4F4F6]">
-                              SILLA #0{chair.number}
-                            </span>
-                            <span className="text-[#D9A05B]">
-                              ({chair.x}%, {chair.y}%)
-                            </span>
+                  <FuturisticFloorPlan
+                    chairs={chairs}
+                    zones={floorZones}
+                    mode="admin"
+                    pulsingChairStatus={pulsingChairStatus}
+                    onMoveChair={handleMoveChair}
+                    onMoveZone={handleMoveFloorZone}
+                    onDeleteZone={handleDeleteFloorZone}
+                    onCycleChairStatus={handleUpdateChairStatus}
+                  />
+
+                  {/* Lista compacta de estaciones con opción de eliminar */}
+                  <div className="pt-2 space-y-2.5">
+                    <div className="text-[11px] font-mono-tabular uppercase tracking-wider text-[#A1A1AA]">
+                      Estaciones Activas en el Plano ({chairs.length})
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {chairs.map((chair) => {
+                        const meta = getStatusMeta(chair.status);
+                        return (
+                          <div
+                            key={chair.id}
+                            className="p-3 rounded-xl bg-[#090A0F] border border-[#26262E] flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-[#F4F4F6] truncate">
+                                Silla #0{chair.number} · {chair.barberName}
+                              </div>
+                              <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                                Posición ({chair.x}%, {chair.y}%) ·{' '}
+                                <span className={meta.textClass}>
+                                  {meta.shortLabel}
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={chairs.length <= 1}
+                              onClick={() => handleDeleteChair(chair.id)}
+                              title="Eliminar estación del plano"
+                              className="min-h-[36px] min-w-[36px] rounded-lg bg-[#14151D] border border-[#26262E] text-[#A1A1AA] hover:text-[#EF4444] hover:border-[#EF4444]/50 disabled:opacity-35 flex items-center justify-center cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
-                          <div className="text-xs font-bold text-[#F4F4F6] truncate">
-                            {chair.barberName}
-                          </div>
-                          <div className="text-[10px] text-[#A1A1AA] truncate">
-                            Arrastra para mover
-                          </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
-                <div className="lg:col-span-4 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
-                  <h3 className="font-display text-2xl font-bold text-[#F4F4F6] pb-3 border-b border-[#26262E]">
-                    Añadir Nueva Estación
-                  </h3>
-                  <form onSubmit={handleAddChair} className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
-                        Nombre del Barbero / Estación
-                      </label>
+                <div className="lg:col-span-4 space-y-6">
+                  {/* Añadir nueva silla */}
+                  <div className="bg-[#14151D] border border-[#26262E] rounded-3xl p-6 shadow-2xl space-y-5">
+                    <h3 className="font-display text-xl font-bold text-[#F4F4F6] pb-3 border-b border-[#26262E]">
+                      Añadir Nueva Estación
+                    </h3>
+                    <form onSubmit={handleAddChair} className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                          Nombre del Barbero / Estación
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Ej. Brayan Almonte"
+                          value={newBarberName}
+                          onChange={(e) => setNewBarberName(e.target.value)}
+                          className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#090A0F] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                          Especialidad Técnica
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={newBarberSpecialty}
+                          onChange={(e) =>
+                            setNewBarberSpecialty(e.target.value)
+                          }
+                          className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#090A0F] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="w-full min-h-[48px] py-3 px-4 text-xs font-bold bg-[#D9A05B] text-[#090A0F] rounded-xl hover:bg-[#E5B26F] cursor-pointer flex items-center justify-center gap-2"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Añadir Silla al Plano</span>
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Añadir etiquetas de zonas personalizables */}
+                  <div className="bg-[#14151D] border border-[#26262E] rounded-3xl p-6 shadow-2xl space-y-4">
+                    <div className="pb-3 border-b border-[#26262E]">
+                      <h3 className="font-display text-xl font-bold text-[#F4F4F6]">
+                        Zonas Personalizadas
+                      </h3>
+                      <p className="text-[11px] text-[#A1A1AA] mt-0.5">
+                        Crea etiquetas movibles (Zona VIP, Lavacabezas, Barra de Café) y arrástralas sobre el plano.
+                      </p>
+                    </div>
+                    <form onSubmit={handleAddFloorZone} className="space-y-3">
                       <input
                         type="text"
                         required
-                        placeholder="Ej. Brayan Almonte"
-                        value={newBarberName}
-                        onChange={(e) => setNewBarberName(e.target.value)}
-                        className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
+                        placeholder="Ej. Barra de Café · Zona VIP"
+                        value={newZoneLabel}
+                        onChange={(e) => setNewZoneLabel(e.target.value)}
+                        className="w-full min-h-[46px] px-3.5 py-2 text-sm bg-[#090A0F] border border-[#26262E] rounded-xl text-[#F4F4F6]"
                       />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
-                        Especialidad Técnica
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={newBarberSpecialty}
-                        onChange={(e) => setNewBarberSpecialty(e.target.value)}
-                        className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      className="w-full min-h-[48px] py-3 px-4 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] cursor-pointer flex items-center justify-center gap-2"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Añadir Silla al Plano</span>
-                    </button>
-                  </form>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            { id: 'gold', label: 'Dorado' },
+                            { id: 'emerald', label: 'Verde' },
+                            { id: 'slate', label: 'Acero' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setNewZoneAccent(opt.id)}
+                            className={`min-h-[40px] rounded-xl text-xs font-semibold border cursor-pointer ${
+                              newZoneAccent === opt.id
+                                ? 'bg-[#D9A05B]/15 border-[#D9A05B] text-[#D9A05B]'
+                                : 'bg-[#090A0F] border-[#26262E] text-[#A1A1AA]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="submit"
+                        className="w-full min-h-[46px] py-2.5 px-4 text-xs font-bold bg-[#090A0F] hover:bg-[#1C1D27] text-[#D9A05B] border border-[#D9A05B]/50 rounded-xl cursor-pointer flex items-center justify-center gap-2"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Añadir Etiqueta de Zona</span>
+                      </button>
+                    </form>
+                  </div>
                 </div>
               </section>
             )}
@@ -4090,20 +4266,20 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="p-6 rounded-3xl bg-[#16161A] border border-[#26262E] space-y-1">
+                  <div className="p-6 rounded-3xl bg-[#14151D] border border-[#26262E] space-y-1">
                     <div className="text-xs font-mono-tabular text-[#A1A1AA] flex items-center justify-between">
                       <span>IMPRESIONES PATROCINADAS</span>
                       <TrendingUp className="w-4 h-4 text-[#D9A05B]" />
                     </div>
                     <div className="font-mono-tabular text-3xl font-bold text-[#F4F4F6]">
-                      14,820
+                      {sponsoredLiveImpressions.toLocaleString('en-US')}
                     </div>
                     <div className="text-[11px] text-[#A1A1AA]">
-                      Vitrina Caballero Lab &amp; Combos VIP
+                      Medición real en pantalla · Aliados Scranton, PA
                     </div>
                   </div>
 
-                  <div className="p-6 rounded-3xl bg-[#16161A] border border-[#26262E] space-y-1">
+                  <div className="p-6 rounded-3xl bg-[#14151D] border border-[#26262E] space-y-1">
                     <div className="text-xs font-mono-tabular text-[#A1A1AA] flex items-center justify-between">
                       <span>RETORNO PUBLICITARIO (ROAS)</span>
                       <Crown className="w-4 h-4 text-[#D9A05B]" />
@@ -4112,121 +4288,343 @@ export default function App() {
                       4.6x
                     </div>
                     <div className="text-[11px] text-[#A1A1AA]">
-                      Campaña local Santo Domingo / Punta Cana
+                      Campaña local Scranton / Lackawanna, PA
                     </div>
                   </div>
                 </section>
 
                 {/* Matriz Semanal Global por Día y por Barbero */}
-                <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
-                  <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#26262E]">
-                    <div>
-                      <h2 className="font-display text-2xl font-bold text-[#F4F4F6]">
-                        Calendario Semanal Global (24 al 30 de Noviembre)
-                      </h2>
-                    </div>
+                {(() => {
+                  const statusRank: Record<AppointmentExecutionStatus, number> = {
+                    pendiente: 0,
+                    completada: 1,
+                    no_asistio: 2,
+                  };
+                  const statusMeta: Record<
+                    AppointmentExecutionStatus,
+                    { label: string; badgeClass: string }
+                  > = {
+                    pendiente: {
+                      label: 'Pendiente',
+                      badgeClass:
+                        'bg-[#D9A05B]/15 text-[#D9A05B] border-[#D9A05B]/40',
+                    },
+                    completada: {
+                      label: 'Completada',
+                      badgeClass:
+                        'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/40',
+                    },
+                    no_asistio: {
+                      label: 'No asistió',
+                      badgeClass:
+                        'bg-[#ef4444]/15 text-[#fca5a5] border-[#ef4444]/40',
+                    },
+                  };
 
-                    <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-[#0B0B0D] border border-[#26262E] rounded-2xl">
-                      <button
-                        type="button"
-                        onClick={() => setCalendarBarberFilter('todos')}
-                        className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl cursor-pointer ${
-                          calendarBarberFilter === 'todos'
-                            ? 'bg-[#D9A05B] text-[#0B0B0D]'
-                            : 'text-[#A1A1AA]'
-                        }`}
-                      >
-                        Todos ({appointments.length})
-                      </button>
-                      {chairs.map((c) => {
-                        const count = appointments.filter(
-                          (a) => a.chairId === c.id
-                        ).length;
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            onClick={() => setCalendarBarberFilter(c.id)}
-                            className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl cursor-pointer ${
-                              calendarBarberFilter === c.id
-                                ? 'bg-[#D9A05B] text-[#0B0B0D]'
-                                : 'text-[#A1A1AA]'
-                            }`}
-                          >
-                            Silla #0{c.number} {c.nickname} ({count})
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  const filteredGlobalAppointments = appointments.filter(
+                    (a) =>
+                      calendarBarberFilter === 'todos' ||
+                      a.chairId === calendarBarberFilter
+                  );
+                  const filteredRevenueUsd = filteredGlobalAppointments
+                    .filter((a) => a.status !== 'no_asistio')
+                    .reduce((acc, a) => acc + a.servicePrice, 0);
+                  const activeFilteredChair = chairs.find(
+                    (c) => c.id === calendarBarberFilter
+                  );
 
-                  <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
-                    {WEEK_DAYS.map((day) => {
-                      const dayAppointments = appointments
-                        .filter(
-                          (a) =>
-                            a.date === day.date &&
-                            (calendarBarberFilter === 'todos' ||
-                              a.chairId === calendarBarberFilter)
-                        )
-                        .sort((a, b) => a.time.localeCompare(b.time));
+                  const weeklyRevenueChartData = WEEK_DAYS.map((day) => {
+                    const validDayApts = filteredGlobalAppointments.filter(
+                      (a) => a.date === day.date && a.status !== 'no_asistio'
+                    );
+                    const completedRevenueUsd = validDayApts
+                      .filter((a) => a.status === 'completada')
+                      .reduce((acc, a) => acc + a.servicePrice, 0);
+                    const pendingRevenueUsd = validDayApts
+                      .filter((a) => (a.status || 'pendiente') === 'pendiente')
+                      .reduce((acc, a) => acc + a.servicePrice, 0);
 
-                      const dayMinutes = dayAppointments.reduce(
-                        (acc, a) => acc + a.serviceDuration,
-                        0
-                      );
+                    return {
+                      dayKey: day.date,
+                      dayShort: day.dayLabel,
+                      dayFull: `${day.dayLabel} (${day.date})`,
+                      revenueUsd: completedRevenueUsd + pendingRevenueUsd,
+                      completedRevenueUsd,
+                      pendingRevenueUsd,
+                      appointmentsCount: validDayApts.length,
+                    };
+                  });
 
-                      return (
-                        <div
-                          key={day.date}
-                          className="bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-3.5 flex flex-col justify-between min-h-[230px]"
-                        >
-                          <div>
-                            <div className="pb-2 mb-3 border-b border-[#26262E]">
-                              <div className="text-xs font-bold text-[#F4F4F6]">
-                                {day.dayLabel}
-                              </div>
-                              <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
-                                {dayAppointments.length} turnos · {dayMinutes} min
-                              </div>
-                            </div>
+                  const sortDayAppointments = (list: Appointment[]) =>
+                    [...list].sort((a, b) => {
+                      switch (calendarSortBy) {
+                        case 'time_desc':
+                          return b.time.localeCompare(a.time);
+                        case 'client_asc': {
+                          const byName = a.clientName.localeCompare(
+                            b.clientName,
+                            'es',
+                            { sensitivity: 'base' }
+                          );
+                          return byName !== 0
+                            ? byName
+                            : a.time.localeCompare(b.time);
+                        }
+                        case 'client_desc': {
+                          const byName = b.clientName.localeCompare(
+                            a.clientName,
+                            'es',
+                            { sensitivity: 'base' }
+                          );
+                          return byName !== 0
+                            ? byName
+                            : a.time.localeCompare(b.time);
+                        }
+                        case 'status': {
+                          const rankA = statusRank[a.status || 'pendiente'];
+                          const rankB = statusRank[b.status || 'pendiente'];
+                          return rankA !== rankB
+                            ? rankA - rankB
+                            : a.time.localeCompare(b.time);
+                        }
+                        case 'price_desc':
+                          return b.servicePrice !== a.servicePrice
+                            ? b.servicePrice - a.servicePrice
+                            : a.time.localeCompare(b.time);
+                        case 'time_asc':
+                        default:
+                          return a.time.localeCompare(b.time);
+                      }
+                    });
 
-                            {dayAppointments.length === 0 ? (
-                              <div className="py-8 text-center text-[11px] text-[#A1A1AA]/60">
-                                Sin turnos
-                              </div>
-                            ) : (
-                              <div className="space-y-2.5">
-                                {dayAppointments.map((apt) => {
-                                  const chairNum =
-                                    chairs.find((c) => c.id === apt.chairId)
-                                      ?.number || 1;
-                                  return (
-                                    <div
-                                      key={apt.id}
-                                      className="p-2.5 bg-[#16161A] border border-[#26262E] rounded-xl text-[11px] space-y-1"
-                                    >
-                                      <div className="flex items-center justify-between font-mono-tabular text-[#D9A05B]">
-                                        <strong>{apt.time} h</strong>
-                                        <span>Silla #0{chairNum}</span>
-                                      </div>
-                                      <div className="font-bold text-[#F4F4F6] truncate">
-                                        {apt.clientName}
-                                      </div>
-                                      <div className="text-[#A1A1AA] truncate">
-                                        {apt.serviceName}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
+                  return (
+                    <div className="space-y-8">
+                      {/* Gráfico de Barras Recharts: Volumen de Ingresos por Día de la Semana */}
+                      <AgendaRevenueBarChart
+                        data={weeklyRevenueChartData}
+                        activeFilterLabel={
+                          activeFilteredChair
+                            ? `Silla #0${activeFilteredChair.number} · ${activeFilteredChair.barberName}`
+                            : 'Todas las sillas'
+                        }
+                      />
+
+                      <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-5 sm:p-8 shadow-2xl space-y-6">
+                      {/* Cabecera + Dropdowns de Filtro por Silla y Ordenar Por */}
+                      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-5 border-b border-[#26262E]">
+                        <div className="space-y-1">
+                          <h2 className="font-display text-2xl font-bold text-[#F4F4F6]">
+                            Calendario Semanal Global (24 al 30 de Noviembre)
+                          </h2>
+                          <p className="text-xs font-mono-tabular text-[#A1A1AA]">
+                            {activeFilteredChair
+                              ? `Mostrando Silla #0${activeFilteredChair.number} · ${activeFilteredChair.barberName} — ${filteredGlobalAppointments.length} turnos · $${filteredRevenueUsd} USD`
+                              : `Vista completa: Todas las sillas — ${filteredGlobalAppointments.length} turnos · $${filteredRevenueUsd} USD`}
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full xl:w-auto">
+                          {/* Selector Dropdown por Silla de Barbero */}
+                          <div className="flex flex-col gap-1">
+                            <label
+                              htmlFor="adminAgendaChairFilter"
+                              className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#A1A1AA] flex items-center gap-1.5"
+                            >
+                              <Filter className="w-3.5 h-3.5 text-[#D9A05B]" />
+                              <span>Filtrar por Silla</span>
+                            </label>
+                            <select
+                              id="adminAgendaChairFilter"
+                              value={calendarBarberFilter}
+                              onChange={(e) =>
+                                setCalendarBarberFilter(e.target.value)
+                              }
+                              className="min-h-[48px] px-3.5 py-2 text-xs sm:text-sm font-semibold bg-[#0B0B0D] border border-[#26262E] focus:border-[#D9A05B] rounded-xl text-[#F4F4F6] focus:outline-none cursor-pointer"
+                            >
+                              <option value="todos">
+                                Todas las Sillas ({appointments.length})
+                              </option>
+                              {chairs.map((c) => {
+                                const count = appointments.filter(
+                                  (a) => a.chairId === c.id
+                                ).length;
+                                return (
+                                  <option key={c.id} value={c.id}>
+                                    Silla #0{c.number} · {c.barberName} ({count})
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+
+                          {/* Selector Dropdown "Ordenar por" (Sort by) */}
+                          <div className="flex flex-col gap-1">
+                            <label
+                              htmlFor="adminAgendaSortBy"
+                              className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#A1A1AA] flex items-center gap-1.5"
+                            >
+                              <ArrowUpDown className="w-3.5 h-3.5 text-[#D9A05B]" />
+                              <span>Ordenar por</span>
+                            </label>
+                            <select
+                              id="adminAgendaSortBy"
+                              value={calendarSortBy}
+                              onChange={(e) =>
+                                setCalendarSortBy(
+                                  e.target.value as
+                                    | 'time_asc'
+                                    | 'time_desc'
+                                    | 'client_asc'
+                                    | 'client_desc'
+                                    | 'status'
+                                    | 'price_desc'
+                                )
+                              }
+                              className="min-h-[48px] px-3.5 py-2 text-xs sm:text-sm font-semibold bg-[#0B0B0D] border border-[#26262E] focus:border-[#D9A05B] rounded-xl text-[#F4F4F6] focus:outline-none cursor-pointer"
+                            >
+                              <option value="time_asc">
+                                Hora (Más temprano primero)
+                              </option>
+                              <option value="time_desc">
+                                Hora (Más tarde primero)
+                              </option>
+                              <option value="client_asc">
+                                Nombre de Cliente (A → Z)
+                              </option>
+                              <option value="client_desc">
+                                Nombre de Cliente (Z → A)
+                              </option>
+                              <option value="status">
+                                Estado (Pendiente → Completada → No asistió)
+                              </option>
+                              <option value="price_desc">
+                                Precio del Servicio (Mayor a menor)
+                              </option>
+                            </select>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                </section>
+                      </div>
+
+                      {/* Botones Rápidos de Cambio por Silla (Complementando el Dropdown) */}
+                      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                        <button
+                          type="button"
+                          onClick={() => setCalendarBarberFilter('todos')}
+                          className={`min-h-[44px] px-4 py-2 text-xs font-bold rounded-xl whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                            calendarBarberFilter === 'todos'
+                              ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B] shadow-md'
+                              : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E] hover:text-[#F4F4F6] hover:border-[#D9A05B]/40'
+                          }`}
+                        >
+                          Ver Todas ({appointments.length})
+                        </button>
+                        {chairs.map((c) => {
+                          const count = appointments.filter(
+                            (a) => a.chairId === c.id
+                          ).length;
+                          const isActive = calendarBarberFilter === c.id;
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => setCalendarBarberFilter(c.id)}
+                              className={`min-h-[44px] px-4 py-2 text-xs font-bold rounded-xl whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                                isActive
+                                  ? 'bg-[#D9A05B] text-[#0B0B0D] border-[#D9A05B] shadow-md'
+                                  : 'bg-[#0B0B0D] text-[#A1A1AA] border-[#26262E] hover:text-[#F4F4F6] hover:border-[#D9A05B]/40'
+                              }`}
+                            >
+                              Silla #0{c.number} · {c.nickname} ({count})
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
+                        {WEEK_DAYS.map((day) => {
+                          const dayAppointments = sortDayAppointments(
+                            filteredGlobalAppointments.filter(
+                              (a) => a.date === day.date
+                            )
+                          );
+
+                          const dayMinutes = dayAppointments.reduce(
+                            (acc, a) => acc + a.serviceDuration,
+                            0
+                          );
+
+                          return (
+                            <div
+                              key={day.date}
+                              className="bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-3.5 flex flex-col justify-between min-h-[230px]"
+                            >
+                              <div>
+                                <div className="pb-2 mb-3 border-b border-[#26262E]">
+                                  <div className="text-xs font-bold text-[#F4F4F6]">
+                                    {day.dayLabel}
+                                  </div>
+                                  <div className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                                    {dayAppointments.length} turnos ·{' '}
+                                    {dayMinutes} min
+                                  </div>
+                                </div>
+
+                                {dayAppointments.length === 0 ? (
+                                  <div className="py-8 text-center text-[11px] text-[#A1A1AA]/60">
+                                    Sin turnos
+                                  </div>
+                                ) : (
+                                  <div className="space-y-2.5">
+                                    {dayAppointments.map((apt) => {
+                                      const chairNum =
+                                        chairs.find(
+                                          (c) => c.id === apt.chairId
+                                        )?.number || 1;
+                                      const aptStatus =
+                                        apt.status || 'pendiente';
+                                      const meta = statusMeta[aptStatus];
+                                      return (
+                                        <div
+                                          key={apt.id}
+                                          className="p-2.5 bg-[#16161A] border border-[#26262E] rounded-xl text-[11px] space-y-1.5"
+                                        >
+                                          <div className="flex items-center justify-between font-mono-tabular text-[#D9A05B]">
+                                            <strong>{apt.time} h</strong>
+                                            <span>Silla #0{chairNum}</span>
+                                          </div>
+                                          <div className="font-bold text-[#F4F4F6] truncate">
+                                            {apt.clientName}
+                                          </div>
+                                          <div className="text-[#A1A1AA] truncate">
+                                            {apt.serviceName}
+                                          </div>
+                                          <div className="flex items-center justify-between gap-1 pt-1 border-t border-[#26262E]/70">
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded border text-[9px] font-mono-tabular font-bold uppercase ${meta.badgeClass}`}
+                                            >
+                                              {meta.label}
+                                            </span>
+                                            <span className="font-mono-tabular text-[10px] font-bold text-[#F4F4F6]">
+                                              ${apt.servicePrice}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                    </div>
+                  );
+                })()}
+
+                {/* MONETIZACIÓN POR VISTAS E INTERACCIÓN (ESPACIOS PATROCINADOS LOCALES) */}
+                <SponsoredMonetizationAdmin />
               </div>
             )}
 
@@ -4421,8 +4819,42 @@ export default function App() {
               </div>
 
               {detailedCart.length > 0 && (
-                <div className="p-6 bg-[#0B0B0D] border-t border-[#26262E] space-y-3 text-xs">
-                  <div className="flex justify-between text-base font-bold text-[#F4F4F6]">
+                <div className="p-6 bg-[#090A0F] border-t border-[#26262E] space-y-2.5 text-xs">
+                  <div className="flex justify-between text-[#A1A1AA]">
+                    <span>Subtotal Productos</span>
+                    <span className="font-mono-tabular text-[#F4F4F6]">
+                      ${cartSubtotal.toFixed(2)}
+                    </span>
+                  </div>
+                  {vipAutoDiscount > 0 && (
+                    <div className="flex justify-between text-[#22C55E]">
+                      <span>Descuento VIP ({vipTier.name})</span>
+                      <span className="font-mono-tabular">
+                        -${vipAutoDiscount.toFixed(2)}
+                      </span>
+                    </div>
+                  )}
+                  {discountFromPoints > 0 && (
+                    <div className="flex justify-between text-[#D9A05B]">
+                      <span>Canje 500 pts VIP</span>
+                      <span className="font-mono-tabular">
+                        -${discountFromPoints.toFixed(2)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-[#A1A1AA]">
+                    <span>PA Sales Tax (6.0% · Lackawanna)</span>
+                    <span className="font-mono-tabular text-[#F4F4F6]">
+                      ${paSalesTaxUsd.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[#A1A1AA] pb-2 border-b border-[#26262E]">
+                    <span>Envío Local Scranton</span>
+                    <span className="font-mono-tabular text-[#F4F4F6]">
+                      {shippingFee === 0 ? 'GRATIS' : `$${shippingFee.toFixed(2)}`}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-base font-bold text-[#F4F4F6] pt-1">
                     <span>Total Final</span>
                     <span className="font-mono-tabular text-[#D9A05B]">
                       ${cartFinalTotal.toFixed(2)} USD
@@ -4432,7 +4864,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setCheckoutStep('shipping')}
-                      className="w-full py-3.5 px-5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl cursor-pointer"
+                      className="w-full min-h-[48px] py-3.5 px-5 text-xs font-bold bg-[#D9A05B] text-[#090A0F] rounded-xl cursor-pointer"
                     >
                       Continuar al Envío (+{pointsToEarnInCart} pts) →
                     </button>
@@ -4440,7 +4872,7 @@ export default function App() {
                     <button
                       type="submit"
                       form="storeCheckoutForm"
-                      className="w-full py-3.5 px-5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl cursor-pointer"
+                      className="w-full min-h-[48px] py-3.5 px-5 text-xs font-bold bg-[#D9A05B] text-[#090A0F] rounded-xl cursor-pointer"
                     >
                       Confirmar Compra (+{pointsToEarnInCart} pts)
                     </button>

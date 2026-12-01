@@ -23,10 +23,17 @@ import {
   Volume2,
   Maximize2,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import {
   STORAGE_KEYS_1099,
   WalkInQueueEntry,
 } from '../types/operations1099';
+import {
+  FloorZoneLabel,
+  FuturisticFloorPlan,
+  INITIAL_FLOOR_ZONES,
+  INITIAL_L_PRESET_COORDS,
+} from './FuturisticFloorPlan';
 
 export interface QueueChairItem {
   id: string;
@@ -35,6 +42,8 @@ export interface QueueChairItem {
   nickname: string;
   specialty: string;
   status: 'libre' | 'ocupado' | 'fuera';
+  x?: number;
+  y?: number;
   currentClient?: string;
   etaMinutes?: number;
 }
@@ -49,6 +58,7 @@ export interface QueueServiceItem {
 export interface WalkInQueueModuleProps {
   brandName: string;
   chairs: QueueChairItem[];
+  floorZones?: FloorZoneLabel[];
   services: QueueServiceItem[];
   isStaffAuthenticated: boolean;
   staffRole?: 'admin' | 'barber';
@@ -154,74 +164,52 @@ const INITIAL_WALK_IN_QUEUE: WalkInQueueEntry[] = [
 const MY_TICKET_STORAGE_KEY = 'rd_scranton_my_walkin_ticket_id_v1';
 
 /**
- * Generador determinista de matriz QR SVG (21x21) de alto contraste para TV y móvil
+ * Generador real ISO/IEC 18004 de Código QR SVG de alto contraste para TV y móvil
  */
 const DynamicSvgQrCode: React.FC<{ value: string; size?: number }> = ({
   value,
-  size = 112,
+  size = 118,
 }) => {
-  const cells = useMemo(() => {
-    const gridSize = 21;
-    const matrix: boolean[][] = Array.from({ length: gridSize }, () =>
-      Array(gridSize).fill(false)
-    );
-
-    const drawFinder = (r0: number, c0: number) => {
-      for (let r = 0; r < 7; r++) {
-        for (let c = 0; c < 7; c++) {
-          const isBorder = r === 0 || r === 6 || c === 0 || c === 6;
-          const isCore = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-          matrix[r0 + r][c0 + c] = isBorder || isCore;
+  const qrData = useMemo(() => {
+    const qr = QRCode.create(value || 'https://labarberiard.scranton.local', {
+      errorCorrectionLevel: 'M',
+    });
+    const count = qr.modules.size;
+    const cells: Array<{ x: number; y: number }> = [];
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (qr.modules.get(r, c)) {
+          cells.push({ x: c, y: r });
         }
       }
-    };
-
-    drawFinder(0, 0);
-    drawFinder(0, gridSize - 7);
-    drawFinder(gridSize - 7, 0);
-
-    let hash = 2166136261;
-    for (let i = 0; i < value.length; i++) {
-      hash ^= value.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
     }
-
-    for (let r = 0; r < gridSize; r++) {
-      for (let c = 0; c < gridSize; c++) {
-        const inTopLeft = r < 8 && c < 8;
-        const inTopRight = r < 8 && c >= gridSize - 8;
-        const inBottomLeft = r >= gridSize - 8 && c < 8;
-        if (inTopLeft || inTopRight || inBottomLeft) continue;
-        const bit = ((r * 31 + c * 17 + Math.abs(hash)) % 7) < 3;
-        matrix[r][c] = bit;
-      }
-    }
-    return matrix;
+    return { count, cells };
   }, [value]);
+
+  const margin = 2;
+  const viewSize = qrData.count + margin * 2;
 
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 21 21"
-      className="rounded-xl bg-white p-2 shadow-lg shrink-0"
+      viewBox={`0 0 ${viewSize} ${viewSize}`}
+      shapeRendering="crispEdges"
+      className="rounded-xl bg-white shadow-lg shrink-0"
       role="img"
-      aria-label="Código QR para unirse a la fila virtual"
+      aria-label="Código QR escaneable para unirse a la fila virtual"
     >
-      {cells.map((row, rIdx) =>
-        row.map((filled, cIdx) =>
-          filled ? (
-            <rect
-              key={`${rIdx}-${cIdx}`}
-              x={cIdx}
-              y={rIdx}
-              width={1}
-              height={1}
-              fill="#0B0B0D"
-            />
-          ) : null
-        )
-      )}
+      <rect width={viewSize} height={viewSize} fill="#FFFFFF" />
+      {qrData.cells.map((cell) => (
+        <rect
+          key={`${cell.y}-${cell.x}`}
+          x={cell.x + margin}
+          y={cell.y + margin}
+          width={1}
+          height={1}
+          fill="#090A0F"
+        />
+      ))}
     </svg>
   );
 };
@@ -229,6 +217,7 @@ const DynamicSvgQrCode: React.FC<{ value: string; size?: number }> = ({
 export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
   brandName,
   chairs,
+  floorZones = INITIAL_FLOOR_ZONES,
   services,
   isStaffAuthenticated,
   staffRole,
@@ -999,16 +988,15 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
             </div>
           </div>
 
-          {/* Cuerpo Central TV: 2 Columnas Grandes ("En Silla Ahora" y "Próximos en Fila") */}
+          {/* Cuerpo Central TV: Mapa 2D Futurista en Vivo + En Silla Ahora + Próximos en Fila */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 my-6 flex-1">
-            {/* Columna Izquierda (6 cols): EN SILLA AHORA */}
-            <div className="lg:col-span-6 bg-[#16161A] border-2 border-[#26262E] rounded-3xl p-6 sm:p-8 flex flex-col justify-between space-y-5">
+            {/* Columna Izquierda (6 cols): MAPA 2D FUTURISTA EN VIVO + EN SILLA AHORA */}
+            <div className="lg:col-span-6 bg-[#14151D] border-2 border-[#26262E] rounded-3xl p-5 sm:p-7 flex flex-col justify-between space-y-5">
               <div className="space-y-4">
-                <div className="flex items-center justify-between pb-4 border-b border-[#26262E]">
+                <div className="flex items-center justify-between pb-3 border-b border-[#26262E]">
                   <div className="flex items-center gap-3">
-                    <span className="w-3.5 h-3.5 rounded-full bg-[#22C55E] animate-ping" />
                     <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6] uppercase tracking-wider">
-                      EN SILLA AHORA
+                      PLANO EN VIVO &amp; EN SILLA AHORA
                     </h2>
                   </div>
                   <span className="px-3 py-1 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/40 text-xs font-mono-tabular font-bold text-[#22C55E]">
@@ -1016,7 +1004,30 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
                   </span>
                 </div>
 
-                <div className="space-y-3.5">
+                {/* Mapa Arquitectónico 2D Futurista en Tiempo Real */}
+                <FuturisticFloorPlan
+                  mode="tv"
+                  compact={true}
+                  chairs={chairs.map((c) => {
+                    const fallback = INITIAL_L_PRESET_COORDS[c.id] || {
+                      x: 50,
+                      y: 50,
+                    };
+                    return {
+                      id: c.id,
+                      number: c.number,
+                      barberName: c.barberName,
+                      nickname: c.nickname,
+                      specialty: c.specialty,
+                      status: c.status,
+                      x: typeof c.x === 'number' ? c.x : fallback.x,
+                      y: typeof c.y === 'number' ? c.y : fallback.y,
+                    };
+                  })}
+                  zones={floorZones}
+                />
+
+                <div className="space-y-2.5">
                   {barberQueueStats.map((stat) => {
                     const isFree =
                       stat.chair.status === 'libre' && !stat.activeClientName;
