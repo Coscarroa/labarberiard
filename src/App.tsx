@@ -50,6 +50,7 @@ import { AppShell } from './components/AppShell';
 import { StaffLoginModal } from './components/StaffLoginModal';
 import { ScrantonFiscalModule } from './components/ScrantonFiscalModule';
 import { WalkInQueueModule } from './components/WalkInQueueModule';
+import { FloatingLeftDock } from './components/FloatingLeftDock';
 import { TvDisplayScreen } from './components/TvDisplayScreen';
 import { TvLayoutCustomizer } from './components/admin/TvLayoutCustomizer';
 import { ClientHairProfile } from './components/ClientHairProfile';
@@ -2255,8 +2256,8 @@ export default function App() {
               </div>
             </section>
 
-            {/* MÓDULO 1: FILA VIRTUAL EN TIEMPO REAL ("WALK-IN QUEUE") */}
-            <WalkInQueueModule
+            {/* MENÚ FLOTANTE LATERAL IZQUIERDO (DOCK + DRAWERS DESLIZABLES: FILA, MI FICHA Y BENEFICIOS VIP) */}
+            <FloatingLeftDock
               brandName={BRAND_NAME}
               chairs={chairs}
               floorZones={floorZones}
@@ -2274,10 +2275,20 @@ export default function App() {
                   `WALKIN-${Math.floor(100 + Math.random() * 900)}`
                 )
               }
-              onInspectClientHairSpec={(clientName) => {
-                setSelectedClientForHairSpec(clientName);
-                setActiveView('perfil');
+              clients={clientsDirectory}
+              authenticatedClientId={authenticatedClientId}
+              onAuthenticateClient={(clientId) => {
+                setAuthenticatedClientId(clientId);
+                const found = clientsDirectory.find((c) => c.id === clientId);
+                if (found) setLoyaltyPoints(found.pointsBalance);
               }}
+              onLogoutClient={() => setAuthenticatedClientId(null)}
+              onRegisterNewClient={handleCreateClientRecord}
+              onUpdateClient={handleUpdateClientRecord}
+              appointments={appointments}
+              lastTryOnBooking={attachedTryOnBooking}
+              focusTriggerNonce={selectedClientFocusNonce}
+              onNavigateToStore={() => setActiveView('tienda')}
             />
 
             {/* EXPERIENCIA UNIFICADA: MAPA ARQUITECTÓNICO 2D FUTURISTA + FORMULARIO ÚNICO EN 3 PASOS */}
@@ -2625,41 +2636,6 @@ export default function App() {
                 </form>
               </div>
             </section>
-
-            {/* ACCESO PRIVADO A MI FICHA CAPILAR, PUNTOS VIP & PROPINAS 1099 (SIN EXPONER DATOS) */}
-            <section className="bg-[#16161A] border border-[#D9A05B]/40 rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col md:flex-row md:items-center justify-between gap-5">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#D9A05B]/15 border border-[#D9A05B]/40 text-[#D9A05B] text-xs font-mono-tabular font-bold">
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>PERFIL PRIVADO PROTEGIDO CON OTP WHATSAPP</span>
-                </div>
-                <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6]">
-                  {authenticatedClientProfile
-                    ? `Mi Ficha Activa · ${authenticatedClientProfile.clientName}`
-                    : 'Accede a tu Ficha Capilar, Puntos VIP & Propinas 1099'}
-                </h2>
-                <p className="text-xs sm:text-sm text-[#A1A1AA] max-w-2xl">
-                  Consulta tus medidas exactas de degradado, historial de cortes, canjea tus puntos por cupones digitales o envía propina directa a tu barbero con verificación segura por WhatsApp.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveView('perfil')}
-                className="min-h-[50px] px-6 py-3 rounded-2xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer shrink-0 shadow-lg transition-colors"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                <span>
-                  {authenticatedClientProfile
-                    ? 'Abrir Mi Ficha Privada →'
-                    : 'Entrar a Mi Ficha con WhatsApp →'}
-                </span>
-              </button>
-            </section>
-
-            {/* ESPACIOS PATROCINADOS LOCALES (MONETIZACIÓN POR IMPRESIONES REALES E INTERACCIÓN) */}
-            <SponsoredShowcaseStrip
-              onNavigateInternal={() => setActiveView('tienda')}
-            />
           </div>
         )}
 

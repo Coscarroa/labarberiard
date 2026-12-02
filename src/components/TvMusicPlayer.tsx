@@ -8,10 +8,14 @@
  * - Dos estados: píldora compacta flotante en la barra superior + panel de configuración
  *   desplegable que se cierra automáticamente al aplicar.
  * - Persistencia en localStorage bajo la clave 'barber_tv_music_config'.
+ * - Historial de las últimas 5 fuentes/playlists utilizadas en 'barber_tv_music_recent_history'
+ *   para acceso rápido en 1 clic sin volver a pegar enlaces.
+ * - Sincronización en tiempo real de Play/Pause y fuente activa con otros reproductores
+ *   de la barbería mediante BroadcastChannel ('barber_tv_music_sync_channel').
  * - Validación estricta de hosts permitidos para cualquier enlace pegado en iframes.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -26,6 +30,9 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
+  History,
+  Wifi,
+  Trash2,
 } from 'lucide-react';
 
 export type TvMusicSource = 'radio' | 'youtube' | 'spotify' | 'apple_music';
@@ -45,9 +52,30 @@ export interface TvMusicConfig {
   youtubeUrl: string;
   spotifyUrl: string;
   appleMusicUrl: string;
+  syncEnabled: boolean;
+}
+
+export interface TvMusicRecentItem {
+  id: string;
+  source: TvMusicSource;
+  title: string;
+  subtitle: string;
+  value: string; // stationId para radio o URL para embeds
+  usedAtLabel: string;
+}
+
+interface TvMusicBroadcastMessage {
+  senderId: string;
+  type: 'SYNC_PLAYBACK' | 'SYNC_FULL_STATE';
+  isPlaying: boolean;
+  config: Omit<TvMusicConfig, 'syncEnabled'>;
+  sentAtLabel: string;
 }
 
 export const TV_MUSIC_STORAGE_KEY = 'barber_tv_music_config';
+export const TV_MUSIC_RECENT_HISTORY_KEY = 'barber_tv_music_recent_history';
+export const TV_MUSIC_BROADCAST_CHANNEL = 'barber_tv_music_sync_channel';
+const MAX_RECENT_MUSIC_ITEMS = 5;
 
 const RADIO_STATIONS: RadioStationPreset[] = [
   {
@@ -90,7 +118,63 @@ const DEFAULT_CONFIG: TvMusicConfig = {
   youtubeUrl: DEFAULT_YOUTUBE_URL,
   spotifyUrl: DEFAULT_SPOTIFY_URL,
   appleMusicUrl: DEFAULT_APPLE_MUSIC_URL,
+  syncEnabled: true,
 };
+
+const INITIAL_RECENT_HISTORY: TvMusicRecentItem[] = [
+  {
+    id: 'rec-radio-groovesalad',
+    source: 'radio',
+    title: 'Groove Salad Lounge',
+    subtitle: 'Radio Open Source · Lo-Fi Beats & Chillhop',
+    value: 'somafm-groovesalad',
+    usedAtLabel: 'Reciente',
+  },
+  {
+    id: 'rec-youtube-default',
+    source: 'youtube',
+    title: 'Barber Shop Vibe Mix',
+    subtitle: 'YouTube Music · lofi hip hop radio',
+    value: DEFAULT_YOUTUBE_URL,
+    usedAtLabel: 'Preset',
+  },
+  {
+    id: 'rec-spotify-default',
+    source: 'spotify',
+    title: 'Barber Lounge · Lo-Fi',
+    subtitle: 'Spotify · Playlist Oficial',
+    value: DEFAULT_SPOTIFY_URL,
+    usedAtLabel: 'Preset',
+  },
+  {
+    id: 'rec-apple-default',
+    source: 'apple_music',
+    title: 'Barber Chill · Apple Music',
+    subtitle: 'Apple Music · Lo-Fi Beats',
+    value: DEFAULT_APPLE_MUSIC_URL,
+    usedAtLabel: 'Preset',
+  },
+  {
+    id: 'rec-radio-fluid',
+    source: 'radio',
+    title: 'Fluid Barber Beats',
+    subtitle: 'Radio Open Source · Instrumental Hip-Hop & Soul',
+    value: 'somafm-fluid',
+    usedAtLabel: 'Preset',
+  },
+];
+
+function getNowTimeLabel(): string {
+  try {
+    return new Date().toLocaleTimeString('es-DO', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  } catch {
+    return 'Ahora';
+  }
+}
 
 function loadSavedMusicConfig(): TvMusicConfig {
   try {
@@ -132,9 +216,46 @@ function loadSavedMusicConfig(): TvMusicConfig {
         typeof parsed.appleMusicUrl === 'string' && parsed.appleMusicUrl.trim()
           ? parsed.appleMusicUrl.trim()
           : DEFAULT_APPLE_MUSIC_URL,
+      syncEnabled:
+        typeof parsed.syncEnabled === 'boolean'
+          ? parsed.syncEnabled
+          : DEFAULT_CONFIG.syncEnabled,
     };
   } catch {
     return DEFAULT_CONFIG;
+  }
+}
+
+function loadRecentMusicHistory(): TvMusicRecentItem[] {
+  try {
+    const raw = localStorage.getItem(TV_MUSIC_RECENT_HISTORY_KEY);
+    if (!raw) return INITIAL_RECENT_HISTORY;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return INITIAL_RECENT_HISTORY;
+    }
+    const validSources = new Set<TvMusicSource>([
+      'radio',
+      'youtube',
+      'spotify',
+      'apple_music',
+    ]);
+    const sanitized = parsed
+      .filter(
+        (item): item is TvMusicRecentItem =>
+          Boolean(
+            item &&
+              typeof item.id === 'string' &&
+              validSources.has(item.source) &&
+              typeof item.title === 'string' &&
+              typeof item.value === 'string' &&
+              item.value.trim()
+          )
+      )
+      .slice(0, MAX_RECENT_MUSIC_ITEMS);
+    return sanitized.length > 0 ? sanitized : INITIAL_RECENT_HISTORY;
+  } catch {
+    return INITIAL_RECENT_HISTORY;
   }
 }
 
@@ -182,7 +303,8 @@ export function buildSafeYouTubeEmbedUrl(
     return {
       embedUrl: null,
       label: 'YouTube Music',
-      error: 'Solo se permiten enlaces oficiales de youtube.com, music.youtube.com o youtu.be.',
+      error:
+        'Solo se permiten enlaces oficiales de youtube.com, music.youtube.com o youtu.be.',
     };
   }
 
@@ -205,7 +327,9 @@ export function buildSafeYouTubeEmbedUrl(
 
   if (videoId && safeIdRegex.test(videoId)) {
     const listQuery =
-      listId && safeIdRegex.test(listId) ? `&list=${encodeURIComponent(listId)}` : '';
+      listId && safeIdRegex.test(listId)
+        ? `&list=${encodeURIComponent(listId)}`
+        : '';
     return {
       embedUrl: `https://www.youtube.com/embed/${encodeURIComponent(
         videoId
@@ -214,8 +338,8 @@ export function buildSafeYouTubeEmbedUrl(
         trimmed === DEFAULT_YOUTUBE_URL
           ? 'Barber Shop Vibe Mix'
           : listId
-          ? 'Playlist YouTube Music'
-          : 'Mix YouTube Music',
+          ? `Playlist YT (${listId.slice(0, 8)})`
+          : `YouTube Mix (${videoId.slice(0, 8)})`,
     };
   }
 
@@ -224,14 +348,15 @@ export function buildSafeYouTubeEmbedUrl(
       embedUrl: `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(
         listId
       )}&autoplay=${autoParam}&rel=0&modestbranding=1`,
-      label: 'Playlist YouTube Music',
+      label: `Playlist YT (${listId.slice(0, 8)})`,
     };
   }
 
   return {
     embedUrl: null,
     label: 'YouTube Music',
-    error: 'El enlace debe contener un video (?v=...) o una playlist (?list=...).',
+    error:
+      'El enlace debe contener un video (?v=...) o una playlist (?list=...).',
   };
 }
 
@@ -279,7 +404,13 @@ export function buildSafeSpotifyEmbedUrl(
     .filter(Boolean)
     .filter((seg) => seg !== 'embed' && !seg.startsWith('intl-'));
   const [resourceType, resourceId] = segments;
-  const validTypes = new Set(['playlist', 'album', 'track', 'artist', 'episode']);
+  const validTypes = new Set([
+    'playlist',
+    'album',
+    'track',
+    'artist',
+    'episode',
+  ]);
   const safeIdRegex = /^[a-zA-Z0-9]{10,40}$/;
 
   if (
@@ -300,7 +431,9 @@ export function buildSafeSpotifyEmbedUrl(
     label:
       trimmed === DEFAULT_SPOTIFY_URL
         ? 'Barber Lounge · Lo-Fi'
-        : `Spotify ${resourceType.charAt(0).toUpperCase()}${resourceType.slice(1)}`,
+        : `Spotify ${resourceType.charAt(0).toUpperCase()}${resourceType.slice(
+            1
+          )} (${resourceId.slice(0, 6)})`,
   };
 }
 
@@ -344,20 +477,29 @@ export function buildSafeAppleMusicEmbedUrl(
   }
 
   const cleanPath = parsed.pathname.replace(/[^a-zA-Z0-9/_.\-]/g, '');
-  if (cleanPath.split('/').filter(Boolean).length < 2) {
+  const pathParts = cleanPath.split('/').filter(Boolean);
+  if (pathParts.length < 2) {
     return {
       embedUrl: null,
       label: 'Apple Music',
-      error: 'El enlace debe apuntar a una playlist, álbum o emisora de Apple Music.',
+      error:
+        'El enlace debe apuntar a una playlist, álbum o emisora de Apple Music.',
     };
   }
+
+  const slugName = pathParts[2]
+    ? pathParts[2]
+        .replace(/-/g, ' ')
+        .slice(0, 24)
+        .replace(/\b\w/g, (l) => l.toUpperCase())
+    : 'Playlist Apple Music';
 
   return {
     embedUrl: `https://embed.music.apple.com${cleanPath}?theme=dark`,
     label:
       trimmed === DEFAULT_APPLE_MUSIC_URL
         ? 'Barber Chill · Apple Music'
-        : 'Playlist Apple Music',
+        : slugName,
   };
 }
 
@@ -375,7 +517,14 @@ const YouTubeMusicIcon: React.FC<{ className?: string }> = ({
     aria-hidden="true"
   >
     <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.8" />
-    <circle cx="12" cy="12" r="6.5" stroke="currentColor" strokeWidth="1.2" opacity="0.6" />
+    <circle
+      cx="12"
+      cy="12"
+      r="6.5"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      opacity="0.6"
+    />
     <path d="M10.2 8.8L15.4 12L10.2 15.2V8.8Z" fill="currentColor" />
   </svg>
 );
@@ -496,11 +645,15 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
   const [config, setConfig] = useState<TvMusicConfig>(() =>
     loadSavedMusicConfig()
   );
+  const [recentHistory, setRecentHistory] = useState<TvMusicRecentItem[]>(() =>
+    loadRecentMusicHistory()
+  );
   const [expanded, setExpanded] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [radioLoading, setRadioLoading] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [embedDockMinimized, setEmbedDockMinimized] = useState(false);
+  const [lastSyncNotice, setLastSyncNotice] = useState<string | null>(null);
 
   // Borrador editable de URL en el panel desplegable
   const [draftYoutubeUrl, setDraftYoutubeUrl] = useState(config.youtubeUrl);
@@ -512,6 +665,10 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const popoverContainerRef = useRef<HTMLDivElement | null>(null);
+  const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
+  const instanceSenderIdRef = useRef<string>(
+    `tv-player-${Math.random().toString(36).slice(2, 10)}`
+  );
 
   // Guardar configuración automáticamente en localStorage ('barber_tv_music_config')
   useEffect(() => {
@@ -519,6 +676,124 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
       localStorage.setItem(TV_MUSIC_STORAGE_KEY, JSON.stringify(config));
     } catch {}
   }, [config]);
+
+  // Guardar historial de las últimas 5 fuentes/playlists en localStorage ('barber_tv_music_recent_history')
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        TV_MUSIC_RECENT_HISTORY_KEY,
+        JSON.stringify(recentHistory.slice(0, MAX_RECENT_MUSIC_ITEMS))
+      );
+    } catch {}
+  }, [recentHistory]);
+
+  /**
+   * Registra una fuente o playlist en el tope de las últimas 5 utilizadas (sin duplicados)
+   */
+  const recordRecentMusicItem = useCallback(
+    (entry: Omit<TvMusicRecentItem, 'id' | 'usedAtLabel'>) => {
+      const normalizedValue = entry.value.trim();
+      if (!normalizedValue) return;
+      const nowLabel = getNowTimeLabel();
+
+      setRecentHistory((prev) => {
+        const filtered = prev.filter(
+          (item) =>
+            !(
+              item.source === entry.source &&
+              item.value.trim().toLowerCase() === normalizedValue.toLowerCase()
+            )
+        );
+        const nextItem: TvMusicRecentItem = {
+          id: `rec-${entry.source}-${Date.now()}`,
+          source: entry.source,
+          title: entry.title,
+          subtitle: entry.subtitle,
+          value: normalizedValue,
+          usedAtLabel: nowLabel,
+        };
+        return [nextItem, ...filtered].slice(0, MAX_RECENT_MUSIC_ITEMS);
+      });
+    },
+    []
+  );
+
+  /**
+   * Emite estado de reproducción (Play/Pause y configuración de fuente) por BroadcastChannel
+   * a todos los demás reproductores activos en la red/navegador de la barbería.
+   */
+  const broadcastPlaybackSync = useCallback(
+    (
+      type: TvMusicBroadcastMessage['type'],
+      nextIsPlaying: boolean,
+      nextConfig: TvMusicConfig
+    ) => {
+      if (!nextConfig.syncEnabled || !broadcastChannelRef.current) return;
+      try {
+        const { syncEnabled: _ignored, ...sharedConfig } = nextConfig;
+        const payload: TvMusicBroadcastMessage = {
+          senderId: instanceSenderIdRef.current,
+          type,
+          isPlaying: nextIsPlaying,
+          config: sharedConfig,
+          sentAtLabel: getNowTimeLabel(),
+        };
+        broadcastChannelRef.current.postMessage(payload);
+        setLastSyncNotice(`Emitido a sala · ${payload.sentAtLabel}`);
+      } catch {}
+    },
+    []
+  );
+
+  // Configurar BroadcastChannel para sincronización multi-pantalla en tiempo real
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('BroadcastChannel' in window)) {
+      return;
+    }
+
+    const channel = new BroadcastChannel(TV_MUSIC_BROADCAST_CHANNEL);
+    broadcastChannelRef.current = channel;
+
+    channel.onmessage = (event: MessageEvent<TvMusicBroadcastMessage>) => {
+      const msg = event.data;
+      if (!msg || msg.senderId === instanceSenderIdRef.current) return;
+
+      setConfig((prev) => {
+        if (!prev.syncEnabled) return prev;
+        if (msg.type === 'SYNC_FULL_STATE' && msg.config) {
+          setDraftYoutubeUrl(msg.config.youtubeUrl);
+          setDraftSpotifyUrl(msg.config.spotifyUrl);
+          setDraftAppleUrl(msg.config.appleMusicUrl);
+          return {
+            ...msg.config,
+            syncEnabled: prev.syncEnabled,
+          };
+        }
+        return prev;
+      });
+
+      setConfig((currentConfig) => {
+        if (currentConfig.syncEnabled) {
+          setAudioError(null);
+          setIsPlaying(Boolean(msg.isPlaying));
+          if (msg.isPlaying && currentConfig.source !== 'radio') {
+            setEmbedDockMinimized(false);
+          }
+          setLastSyncNotice(
+            `Sincronizado en sala (${
+              msg.isPlaying ? 'Play' : 'Pausa'
+            }) · ${msg.sentAtLabel || getNowTimeLabel()}`
+          );
+        }
+        return currentConfig;
+      });
+    };
+
+    return () => {
+      channel.close();
+      broadcastChannelRef.current = null;
+    };
+  }, []);
 
   // Cerrar el panel desplegable al hacer clic fuera o presionar Escape
   useEffect(() => {
@@ -624,70 +899,182 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
 
   const handleTogglePlayPause = () => {
     setAudioError(null);
-    if (config.source === 'radio') {
-      setIsPlaying((prev) => !prev);
-      return;
+    const nextPlaying = !isPlaying;
+    setIsPlaying(nextPlaying);
+    if (nextPlaying && config.source !== 'radio') {
+      setEmbedDockMinimized(false);
     }
-    // Para embeds oficiales (YouTube, Spotify, Apple Music), alterna estado activo del mini-reproductor
-    setIsPlaying((prev) => {
-      const next = !prev;
-      if (next) setEmbedDockMinimized(false);
-      return next;
-    });
+    broadcastPlaybackSync('SYNC_PLAYBACK', nextPlaying, config);
   };
 
   const handleSelectSource = (nextSource: TvMusicSource) => {
     setUrlValidationError(null);
     setAudioError(null);
-    setConfig((prev) => ({ ...prev, source: nextSource }));
+    const nextConfig: TvMusicConfig = { ...config, source: nextSource };
+    setConfig(nextConfig);
     if (nextSource !== 'radio') {
       if (audioRef.current) audioRef.current.pause();
       setEmbedDockMinimized(false);
     }
+    broadcastPlaybackSync('SYNC_FULL_STATE', isPlaying, nextConfig);
   };
 
   const handleSelectRadioStation = (stationId: string) => {
     setAudioError(null);
-    setConfig((prev) => ({
-      ...prev,
+    const station =
+      RADIO_STATIONS.find((s) => s.id === stationId) || RADIO_STATIONS[0];
+    const nextConfig: TvMusicConfig = {
+      ...config,
       source: 'radio',
-      radioStationId: stationId,
-    }));
+      radioStationId: station.id,
+    };
+    setConfig(nextConfig);
     setIsPlaying(true);
+
+    recordRecentMusicItem({
+      source: 'radio',
+      title: station.name,
+      subtitle: `Radio Open Source · ${station.genre}`,
+      value: station.id,
+    });
+    broadcastPlaybackSync('SYNC_FULL_STATE', true, nextConfig);
+  };
+
+  /**
+   * Activa en 1 clic cualquiera de las últimas 5 fuentes/playlists guardadas en localStorage
+   */
+  const handleSelectRecentHistoryItem = (item: TvMusicRecentItem) => {
+    setUrlValidationError(null);
+    setAudioError(null);
+
+    let nextConfig: TvMusicConfig = { ...config, source: item.source };
+
+    if (item.source === 'radio') {
+      const station =
+        RADIO_STATIONS.find((s) => s.id === item.value) || RADIO_STATIONS[0];
+      nextConfig = {
+        ...nextConfig,
+        source: 'radio',
+        radioStationId: station.id,
+      };
+    } else if (item.source === 'youtube') {
+      setDraftYoutubeUrl(item.value);
+      nextConfig = {
+        ...nextConfig,
+        source: 'youtube',
+        youtubeUrl: item.value,
+      };
+      setEmbedDockMinimized(false);
+    } else if (item.source === 'spotify') {
+      setDraftSpotifyUrl(item.value);
+      nextConfig = {
+        ...nextConfig,
+        source: 'spotify',
+        spotifyUrl: item.value,
+      };
+      setEmbedDockMinimized(false);
+    } else if (item.source === 'apple_music') {
+      setDraftAppleUrl(item.value);
+      nextConfig = {
+        ...nextConfig,
+        source: 'apple_music',
+        appleMusicUrl: item.value,
+      };
+      setEmbedDockMinimized(false);
+    }
+
+    setConfig(nextConfig);
+    setIsPlaying(true);
+    recordRecentMusicItem({
+      source: item.source,
+      title: item.title,
+      subtitle: item.subtitle,
+      value: item.value,
+    });
+    broadcastPlaybackSync('SYNC_FULL_STATE', true, nextConfig);
+  };
+
+  const handleRemoveRecentHistoryItem = (id: string) => {
+    setRecentHistory((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleApplyAndClose = () => {
     setUrlValidationError(null);
 
     if (config.source === 'youtube') {
-      const check = buildSafeYouTubeEmbedUrl(draftYoutubeUrl, true);
+      const trimmed = draftYoutubeUrl.trim();
+      const check = buildSafeYouTubeEmbedUrl(trimmed, true);
       if (!check.embedUrl) {
         setUrlValidationError(check.error || 'Enlace de YouTube inválido.');
         return;
       }
-      setConfig((prev) => ({ ...prev, youtubeUrl: draftYoutubeUrl.trim() }));
+      const nextConfig: TvMusicConfig = {
+        ...config,
+        youtubeUrl: trimmed,
+      };
+      setConfig(nextConfig);
       setIsPlaying(true);
       setEmbedDockMinimized(false);
+      recordRecentMusicItem({
+        source: 'youtube',
+        title: check.label,
+        subtitle: `YouTube Music · ${trimmed.replace(/^https?:\/\/(www\.)?/, '').slice(0, 34)}`,
+        value: trimmed,
+      });
+      broadcastPlaybackSync('SYNC_FULL_STATE', true, nextConfig);
     } else if (config.source === 'spotify') {
-      const check = buildSafeSpotifyEmbedUrl(draftSpotifyUrl);
+      const trimmed = draftSpotifyUrl.trim();
+      const check = buildSafeSpotifyEmbedUrl(trimmed);
       if (!check.embedUrl) {
         setUrlValidationError(check.error || 'Enlace de Spotify inválido.');
         return;
       }
-      setConfig((prev) => ({ ...prev, spotifyUrl: draftSpotifyUrl.trim() }));
+      const nextConfig: TvMusicConfig = {
+        ...config,
+        spotifyUrl: trimmed,
+      };
+      setConfig(nextConfig);
       setIsPlaying(true);
       setEmbedDockMinimized(false);
+      recordRecentMusicItem({
+        source: 'spotify',
+        title: check.label,
+        subtitle: `Spotify · ${trimmed.replace(/^https?:\/\/(open\.)?/, '').slice(0, 34)}`,
+        value: trimmed,
+      });
+      broadcastPlaybackSync('SYNC_FULL_STATE', true, nextConfig);
     } else if (config.source === 'apple_music') {
-      const check = buildSafeAppleMusicEmbedUrl(draftAppleUrl);
+      const trimmed = draftAppleUrl.trim();
+      const check = buildSafeAppleMusicEmbedUrl(trimmed);
       if (!check.embedUrl) {
         setUrlValidationError(
           check.error || 'Enlace de Apple Music inválido.'
         );
         return;
       }
-      setConfig((prev) => ({ ...prev, appleMusicUrl: draftAppleUrl.trim() }));
+      const nextConfig: TvMusicConfig = {
+        ...config,
+        appleMusicUrl: trimmed,
+      };
+      setConfig(nextConfig);
       setIsPlaying(true);
       setEmbedDockMinimized(false);
+      recordRecentMusicItem({
+        source: 'apple_music',
+        title: check.label,
+        subtitle: `Apple Music · ${trimmed.replace(/^https?:\/\/(music\.)?/, '').slice(0, 34)}`,
+        value: trimmed,
+      });
+      broadcastPlaybackSync('SYNC_FULL_STATE', true, nextConfig);
+    } else {
+      // Radio Open Source
+      recordRecentMusicItem({
+        source: 'radio',
+        title: activeStation.name,
+        subtitle: `Radio Open Source · ${activeStation.genre}`,
+        value: activeStation.id,
+      });
+      broadcastPlaybackSync('SYNC_FULL_STATE', isPlaying, config);
     }
 
     setExpanded(false);
@@ -697,16 +1084,40 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
     setUrlValidationError(null);
     if (config.source === 'youtube') {
       setDraftYoutubeUrl(DEFAULT_YOUTUBE_URL);
-      setConfig((prev) => ({ ...prev, youtubeUrl: DEFAULT_YOUTUBE_URL }));
+      const nextConfig = { ...config, youtubeUrl: DEFAULT_YOUTUBE_URL };
+      setConfig(nextConfig);
+      recordRecentMusicItem({
+        source: 'youtube',
+        title: 'Barber Shop Vibe Mix',
+        subtitle: 'YouTube Music · Preset Oficial',
+        value: DEFAULT_YOUTUBE_URL,
+      });
+      broadcastPlaybackSync('SYNC_FULL_STATE', isPlaying, nextConfig);
     } else if (config.source === 'spotify') {
       setDraftSpotifyUrl(DEFAULT_SPOTIFY_URL);
-      setConfig((prev) => ({ ...prev, spotifyUrl: DEFAULT_SPOTIFY_URL }));
+      const nextConfig = { ...config, spotifyUrl: DEFAULT_SPOTIFY_URL };
+      setConfig(nextConfig);
+      recordRecentMusicItem({
+        source: 'spotify',
+        title: 'Barber Lounge · Lo-Fi',
+        subtitle: 'Spotify · Preset Oficial',
+        value: DEFAULT_SPOTIFY_URL,
+      });
+      broadcastPlaybackSync('SYNC_FULL_STATE', isPlaying, nextConfig);
     } else if (config.source === 'apple_music') {
       setDraftAppleUrl(DEFAULT_APPLE_MUSIC_URL);
-      setConfig((prev) => ({
-        ...prev,
+      const nextConfig = {
+        ...config,
         appleMusicUrl: DEFAULT_APPLE_MUSIC_URL,
-      }));
+      };
+      setConfig(nextConfig);
+      recordRecentMusicItem({
+        source: 'apple_music',
+        title: 'Barber Chill · Apple Music',
+        subtitle: 'Apple Music · Preset Oficial',
+        value: DEFAULT_APPLE_MUSIC_URL,
+      });
+      broadcastPlaybackSync('SYNC_FULL_STATE', isPlaying, nextConfig);
     }
   };
 
@@ -731,6 +1142,15 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
       : config.source === 'spotify'
       ? spotifyResolved.label
       : appleResolved.label;
+
+  const activeValueForHistoryMatch =
+    config.source === 'radio'
+      ? config.radioStationId
+      : config.source === 'youtube'
+      ? config.youtubeUrl
+      : config.source === 'spotify'
+      ? config.spotifyUrl
+      : config.appleMusicUrl;
 
   const activeSourceMeta = SOURCE_META[config.source];
   const isEmbedActive = config.source !== 'radio' && isPlaying;
@@ -775,10 +1195,22 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
             <span className={`${activeSourceMeta.accentClass} shrink-0`}>
               {renderSourceIcon(config.source, 'w-4 h-4')}
             </span>
-            <div className="min-w-0 max-w-[140px] sm:max-w-[190px]">
-              <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#A1A1AA] leading-none truncate">
-                {activeSourceMeta.shortLabel}
-                {radioLoading ? ' · Conectando…' : isPlaying ? ' · En vivo' : ' · En pausa'}
+            <div className="min-w-0 max-w-[140px] sm:max-w-[195px]">
+              <div className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#A1A1AA] leading-none truncate flex items-center gap-1">
+                <span>
+                  {activeSourceMeta.shortLabel}
+                  {radioLoading
+                    ? ' · Conectando…'
+                    : isPlaying
+                    ? ' · En vivo'
+                    : ' · En pausa'}
+                </span>
+                {config.syncEnabled && (
+                  <Wifi
+                    className="w-2.5 h-2.5 text-[#22C55E] shrink-0"
+                    aria-label="Sincronización BroadcastChannel activa"
+                  />
+                )}
               </div>
               <div className="text-xs font-semibold text-[#F4F4F6] group-hover:text-[#D9A05B] transition-colors truncate mt-0.5">
                 {activeTitle}
@@ -788,12 +1220,16 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
 
           <div className="h-5 w-px bg-white/10 shrink-0" aria-hidden="true" />
 
-          {/* Botón Play / Pause minimalista */}
+          {/* Botón Play / Pause minimalista (sincronizado vía BroadcastChannel) */}
           <button
             type="button"
             onClick={handleTogglePlayPause}
             aria-label={isPlaying ? 'Pausar música' : 'Reproducir música'}
-            title={isPlaying ? 'Pausar audio' : 'Reproducir audio'}
+            title={
+              isPlaying
+                ? 'Pausar audio (sincronizado en sala)'
+                : 'Reproducir audio (sincronizado en sala)'
+            }
             className={`w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0 ${
               isPlaying
                 ? 'bg-[#D9A05B] text-[#090A0F] shadow-[0_0_16px_rgba(217,160,91,0.4)]'
@@ -832,7 +1268,7 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
           <div
             role="dialog"
             aria-label="Configurar Audio de Sala de Espera"
-            className="absolute right-0 top-full mt-3 z-50 w-[330px] sm:w-[400px] rounded-3xl bg-[#101118]/96 backdrop-blur-xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.8)] p-5 space-y-4"
+            className="absolute right-0 top-full mt-3 z-50 w-[340px] sm:w-[420px] max-h-[82vh] overflow-y-auto rounded-3xl bg-[#101118]/96 backdrop-blur-xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.85)] p-5 space-y-4"
           >
             {/* Cabecera del panel */}
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
@@ -921,7 +1357,7 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
                   })}
                 </div>
 
-                {/* Control táctil de volumen nativo + ondas de audio */}
+                {/* Control táctil de volumen nativo */}
                 <div className="p-3.5 rounded-2xl bg-[#090A0F]/90 border border-white/10 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <button
@@ -1019,10 +1455,10 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
 
                 <p className="text-[11px] text-[#A1A1AA] leading-relaxed">
                   {config.source === 'youtube'
-                    ? 'Convierte automáticamente enlaces watch?v= o playlist?list= en un mini-reproductor compacto (h-20) sin distraer de los turnos.'
+                    ? 'Convierte automáticamente enlaces watch?v= o playlist?list= en un mini-reproductor compacto (h-20) y lo guarda en tus últimas 5 playlists.'
                     : config.source === 'spotify'
-                    ? 'Convierte enlaces de open.spotify.com al reproductor compacto oficial en tema oscuro (80px).'
-                    : 'Convierte enlaces de music.apple.com a embed.music.apple.com con tema oscuro compacto (150px).'}
+                    ? 'Convierte enlaces de open.spotify.com al reproductor compacto oficial en tema oscuro (80px) y lo guarda en tu historial.'
+                    : 'Convierte enlaces de music.apple.com a embed.music.apple.com con tema oscuro compacto (150px) y lo guarda en tu historial.'}
                 </p>
 
                 {urlValidationError && (
@@ -1033,6 +1469,151 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
                 )}
               </div>
             )}
+
+            {/* ===============================================================
+                3. ÚLTIMAS 5 FUENTES / PLAYLISTS UTILIZADAS (ACCESO RÁPIDO 1-CLIC)
+               =============================================================== */}
+            <div className="pt-3 border-t border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular uppercase text-[#D9A05B] font-bold">
+                  <History className="w-3.5 h-3.5" />
+                  <span>Últimas 5 Fuentes / Playlists</span>
+                </div>
+                <span className="text-[10px] font-mono-tabular text-[#A1A1AA]">
+                  {recentHistory.length}/{MAX_RECENT_MUSIC_ITEMS} guardadas
+                </span>
+              </div>
+
+              {recentHistory.length === 0 ? (
+                <div className="p-3 rounded-xl bg-[#090A0F]/60 border border-white/10 text-[11px] text-[#A1A1AA]">
+                  Aún no hay fuentes recientes guardadas.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {recentHistory.map((item) => {
+                    const meta = SOURCE_META[item.source];
+                    const isItemActive =
+                      config.source === item.source &&
+                      activeValueForHistoryMatch.trim().toLowerCase() ===
+                        item.value.trim().toLowerCase();
+
+                    return (
+                      <div
+                        key={item.id}
+                        className={`flex items-center justify-between gap-2 p-2 rounded-xl border transition-all ${
+                          isItemActive
+                            ? 'bg-[#D9A05B]/15 border-[#D9A05B]/60'
+                            : 'bg-[#090A0F]/75 border-white/10 hover:border-white/25'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectRecentHistoryItem(item)}
+                          className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+                          title={`Reproducir ahora: ${item.title}`}
+                        >
+                          <span className={`${meta.accentClass} shrink-0`}>
+                            {renderSourceIcon(item.source, 'w-4 h-4')}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-bold text-[#F4F4F6] truncate">
+                                {item.title}
+                              </span>
+                              {isItemActive && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#D9A05B] text-[#090A0F] text-[9px] font-mono-tabular font-bold leading-none shrink-0">
+                                  ACTIVA
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-[#A1A1AA] truncate">
+                              {item.subtitle} · {item.usedAtLabel}
+                            </div>
+                          </div>
+                        </button>
+
+                        {recentHistory.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveRecentHistoryItem(item.id)}
+                            aria-label={`Quitar ${item.title} del historial`}
+                            title="Quitar del historial"
+                            className="w-7 h-7 rounded-lg text-[#71717A] hover:text-[#ef4444] hover:bg-white/5 flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* ===============================================================
+                4. SINCRONIZACIÓN DE REPRODUCCIÓN EN SALA (BROADCASTCHANNEL)
+               =============================================================== */}
+            <div className="p-3.5 rounded-2xl bg-[#090A0F]/90 border border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Wifi
+                    className={`w-4 h-4 shrink-0 ${
+                      config.syncEnabled ? 'text-[#22C55E]' : 'text-[#71717A]'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#F4F4F6] truncate">
+                      Sincronizar Reproducción en Sala
+                    </div>
+                    <div className="text-[10px] text-[#A1A1AA] truncate">
+                      BroadcastChannel · Play/Pause y fuente coherentes
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={config.syncEnabled}
+                  onClick={() => {
+                    const nextSync = !config.syncEnabled;
+                    const nextConfig = { ...config, syncEnabled: nextSync };
+                    setConfig(nextConfig);
+                    if (nextSync) {
+                      broadcastPlaybackSync(
+                        'SYNC_FULL_STATE',
+                        isPlaying,
+                        nextConfig
+                      );
+                    }
+                  }}
+                  className={`min-h-[32px] px-3 py-1 rounded-full text-[11px] font-mono-tabular font-bold cursor-pointer transition-colors shrink-0 ${
+                    config.syncEnabled
+                      ? 'bg-[#22C55E] text-[#090A0F]'
+                      : 'bg-white/10 text-[#A1A1AA]'
+                  }`}
+                >
+                  {config.syncEnabled ? 'ACTIVO' : 'OFF'}
+                </button>
+              </div>
+
+              {config.syncEnabled && (
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+                  <span className="text-[10px] font-mono-tabular text-[#22C55E] truncate">
+                    {lastSyncNotice || 'Canal local listo para sincronizar TVs'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      broadcastPlaybackSync('SYNC_FULL_STATE', isPlaying, config)
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#D9A05B]/20 border border-white/10 hover:border-[#D9A05B]/40 text-[10px] font-semibold text-[#D9A05B] shrink-0 cursor-pointer"
+                  >
+                    Emitir Ahora
+                  </button>
+                </div>
+              )}
+            </div>
 
             {/* Acción Final: Aplicar y Cerrar para dejar limpia la pantalla TV */}
             <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
@@ -1091,7 +1672,10 @@ export const TvMusicPlayer: React.FC<TvMusicPlayerProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setIsPlaying(false)}
+                onClick={() => {
+                  setIsPlaying(false);
+                  broadcastPlaybackSync('SYNC_PLAYBACK', false, config);
+                }}
                 title="Detener reproductor"
                 className="w-7 h-7 rounded-lg bg-white/5 hover:bg-[#ef4444]/20 text-[#A1A1AA] hover:text-[#ef4444] flex items-center justify-center cursor-pointer"
               >
