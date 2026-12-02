@@ -4,10 +4,10 @@
  */
 
 import React from 'react';
-import {
-  ResponsiveNavbar,
-  ResponsiveNavbarProps,
-} from './ResponsiveNavbar';
+import { ResponsiveNavbarProps } from './ResponsiveNavbar';
+import { PremiumHeader } from './PremiumHeader';
+import { Footer } from './Footer';
+import { SaveToastHost } from './ui/SaveButton';
 
 export interface AppShellProps extends ResponsiveNavbarProps {
   topBanner?: React.ReactNode;
@@ -18,8 +18,8 @@ export interface AppShellProps extends ResponsiveNavbarProps {
 
 /**
  * AppShell: Contenedor líquido multi-dispositivo (Móvil, Tablet/iPad y Laptop/Escritorio).
- * Aplica overflow-x-hidden global, contenedor centrado max-w-7xl y margen inferior
- * seguro (pb-28 md:pb-12) para que la barra inferior móvil nunca tape los botones de reserva.
+ * Aplica overflow-x-hidden global, contenedor centrado max-w-7xl, cabecera unificada
+ * (PremiumHeader con selector ES | EN | FR) y pie de página responsivo multilenguaje (Footer).
  */
 export const AppShell: React.FC<AppShellProps> = ({
   topBanner,
@@ -30,25 +30,25 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   return (
     <div className="min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-[#0B0B0D] text-[#F4F4F6] flex flex-col">
-      {/* Cinta Superior Barber Pole */}
-      <div className="h-1 w-full barber-pole-rule shrink-0" aria-hidden="true" />
-
       {/* Alertas Flotantes Web Push */}
       {floatingAlerts}
+
+      {/* Host Global de Notificaciones Visuales de Guardado (Toast) */}
+      <SaveToastHost />
 
       {/* Monitor Superior / Banner Opcional */}
       {topBanner}
 
-      {/* Sistema de Navegación Adaptativo con Iconos SVG de Barbería */}
-      <ResponsiveNavbar {...navbarProps} />
+      {/* Cabecera en 2 Niveles Cohesionados: Cinta Barber Pole + Marca & Utilidades + Navegación */}
+      <PremiumHeader {...navbarProps} />
 
-      {/* Lienzo Principal con Margen Inferior Seguro para Bottom Tab Bar Móvil */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 md:py-10 pb-28 md:pb-12">
+      {/* Lienzo Principal */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 md:py-10">
         {children}
       </main>
 
-      {/* Pie de Página con padding inferior adicional en móvil */}
-      {footer && <div className="pb-20 md:pb-0">{footer}</div>}
+      {/* Pie de Página Multilenguaje (Política de Privacidad, Términos de Uso y Contacto) */}
+      {footer ?? <Footer brandName={navbarProps.brandName} />}
     </div>
   );
 };

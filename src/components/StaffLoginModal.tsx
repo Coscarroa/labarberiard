@@ -4,7 +4,9 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { Lock, User, KeyRound, X, ShieldCheck, AlertCircle } from 'lucide-react';
+import { Lock, User, KeyRound, ShieldCheck, AlertCircle } from 'lucide-react';
+import { CloseButton } from './ui/CloseButton';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 export interface StaffLoginModalProps {
   isOpen: boolean;
@@ -29,6 +31,8 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEscapeKey(onClose, isOpen);
 
   useEffect(() => {
     if (isOpen) {
@@ -68,9 +72,13 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="staff-login-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
     >
-      <div className="w-full max-w-md bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6"
+      >
         <div className="flex items-start justify-between gap-4 pb-5 border-b border-[#26262E]">
           <div className="flex items-center gap-3.5">
             <div className="w-11 h-11 rounded-2xl bg-[#D9A05B]/15 border border-[#D9A05B]/40 flex items-center justify-center text-[#D9A05B] shrink-0">
@@ -89,14 +97,11 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
+          <CloseButton
             onClick={onClose}
-            aria-label="Cerrar ventana de acceso"
-            className="min-h-[40px] min-w-[40px] rounded-xl bg-[#0B0B0D] border border-[#26262E] text-[#A1A1AA] hover:text-[#F4F4F6] hover:border-[#D9A05B] flex items-center justify-center cursor-pointer transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
+            label="Cerrar"
+            alwaysShowLabel
+          />
         </div>
 
         <p className="text-xs text-[#A1A1AA] leading-relaxed">

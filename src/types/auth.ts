@@ -13,6 +13,8 @@ export interface StaffUser {
   role: UserRole;
   /** Silla asignada si el rol es 'barber' (ej. 'chair-1', 'chair-2', etc.) */
   assignedChairId?: string;
+  /** Permitir reservas en Agenda tu Turno aunque el barbero esté en estado 'fuera' (Descanso) */
+  allowBookingOnBreak?: boolean;
   active: boolean;
   createdAt: string;
 }

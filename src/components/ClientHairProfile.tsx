@@ -60,6 +60,13 @@ import {
   normalizePhoneDigits,
   phonesMatch,
 } from '../utils/clientDirectoryStore';
+import { CloseButton } from './ui/CloseButton';
+import {
+  SaveButton,
+  UnsavedChangesPrompt,
+  triggerSaveToast,
+} from './ui/SaveButton';
+import { useLanguage } from '../context/LanguageContext';
 
 export interface HairProfileChairRef {
   id: string;
@@ -96,6 +103,7 @@ export interface ClientHairProfileProps {
     styleName: string;
   } | null;
   focusTriggerNonce?: number;
+  onClose?: () => void;
 }
 
 /**
@@ -150,6 +158,9 @@ const PersonalQrSvg: React.FC<{
   );
 };
 
+export const PREFILL_MI_FICHA_PHONE_KEY = 'rd_prefill_mi_ficha_phone';
+export const PREFILL_MI_FICHA_EVENT = 'rd-prefill-mi-ficha-phone';
+
 export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
   brandName,
   chairs,
@@ -162,14 +173,22 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
   appointments = [],
   lastTryOnBooking,
   focusTriggerNonce = 0,
+  onClose,
 }) => {
   // =========================================================================
   // 1. ESTADO DE ACCESO PRIVADO (TELÉFONO + OTP WHATSAPP / AUTO-REGISTRO)
   // =========================================================================
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
   const [loginCountryCode, setLoginCountryCode] = useState<string>('1');
-  const [loginPhoneInput, setLoginPhoneInput] = useState<string>('');
+  const [loginPhoneInput, setLoginPhoneInput] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(PREFILL_MI_FICHA_PHONE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [prefillNotice, setPrefillNotice] = useState<string | null>(null);
   const [pendingOtpState, setPendingOtpState] = useState<{
     otpSessionId: string;
     clientId: string;
@@ -202,8 +221,48 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
   // =========================================================================
   // 2. ESTADO INTERNO DE PERFIL AUTENTICADO (FICHA, CUPONES Y PROPINAS 1099)
   // =========================================================================
+  const { t } = useLanguage();
+
+  // Escuchar redirección automática desde "Agenda tu Turno" cuando el teléfono ya existe
+  useEffect(() => {
+    const applyPrefilledPhone = (rawPhone: string) => {
+      if (!rawPhone) return;
+      const digits = rawPhone.replace(/[^\d]/g, '');
+      const local10 = digits.length > 10 ? digits.slice(-10) : digits;
+      setAuthTab('login');
+      setLoginPhoneInput(local10);
+      setLoginError(null);
+      setPrefillNotice(t.bookingSection.existingClientNotice);
+      try {
+        sessionStorage.removeItem(PREFILL_MI_FICHA_PHONE_KEY);
+      } catch {}
+    };
+
+    try {
+      const stored = sessionStorage.getItem(PREFILL_MI_FICHA_PHONE_KEY);
+      if (stored) {
+        applyPrefilledPhone(stored);
+      }
+    } catch {}
+
+    const handlePrefillEvent = (e: Event) => {
+      const custom = e as CustomEvent<string>;
+      if (custom.detail) {
+        applyPrefilledPhone(custom.detail);
+      }
+    };
+
+    window.addEventListener(PREFILL_MI_FICHA_EVENT, handlePrefillEvent);
+    return () =>
+      window.removeEventListener(PREFILL_MI_FICHA_EVENT, handlePrefillEvent);
+  }, [t.bookingSection.existingClientNotice]);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [couponFeedback, setCouponFeedback] = useState<string | null>(null);
+  const [isProfileDirty, setIsProfileDirty] = useState<boolean>(false);
+  const [profileSavedTrigger, setProfileSavedTrigger] = useState<number>(0);
+  const [unsavedClosePromptOpen, setUnsavedClosePromptOpen] =
+    useState<boolean>(false);
+  const initialClientSnapshotRef = useRef<ClientTechnicalHairSpec | null>(null);
 
   const [barberTipConfigs, setBarberTipConfigs] = useState<
     BarberDirectTipConfig1099[]
@@ -238,6 +297,15 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
     () => clients.find((c) => c.id === authenticatedClientId) || null,
     [clients, authenticatedClientId]
   );
+
+  useEffect(() => {
+    if (authenticatedClient && !initialClientSnapshotRef.current) {
+      initialClientSnapshotRef.current = { ...authenticatedClient };
+    } else if (!authenticatedClient) {
+      initialClientSnapshotRef.current = null;
+      setIsProfileDirty(false);
+    }
+  }, [authenticatedClient]);
 
   // Sincronizar último Try-On IA si el cliente está autenticado
   useEffect(() => {
@@ -501,6 +569,10 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
     value: string
   ) => {
     if (!authenticatedClient) return;
+    if (!initialClientSnapshotRef.current) {
+      initialClientSnapshotRef.current = { ...authenticatedClient };
+    }
+    setIsProfileDirty(true);
     onUpdateClient({
       ...authenticatedClient,
       [field]: value,
@@ -512,10 +584,27 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
   const handleSaveOwnSpec = (e: React.FormEvent) => {
     e.preventDefault();
     if (!authenticatedClient) return;
+    onUpdateClient({
+      ...authenticatedClient,
+      lastUpdatedDate: new Date().toISOString().slice(0, 10),
+      lastUpdatedBy: `${authenticatedClient.clientName} (VIP)`,
+    });
+    initialClientSnapshotRef.current = { ...authenticatedClient };
+    setIsProfileDirty(false);
+    setProfileSavedTrigger((n) => n + 1);
     setSaveFeedback(
       '✅ Tu Ficha Técnica Capilar ha sido actualizada y sincronizada con tu barbero.'
     );
     setTimeout(() => setSaveFeedback(null), 4000);
+  };
+
+  const handleRequestCloseProfile = () => {
+    if (!onClose) return;
+    if (isProfileDirty) {
+      setUnsavedClosePromptOpen(true);
+      return;
+    }
+    onClose();
   };
 
   const handleRedeemRewardCoupon = (
@@ -723,17 +812,28 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
         )}
 
         <section className="max-w-2xl mx-auto bg-[#16161A] border border-[#26262E] rounded-3xl p-5 sm:p-8 shadow-2xl space-y-6">
-        <div className="text-center space-y-2 pb-5 border-b border-[#26262E]">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#D9A05B]/15 border border-[#D9A05B]/40 text-[#D9A05B] text-xs font-mono-tabular font-bold">
-            <Lock className="w-3.5 h-3.5" />
-            <span>ACCESO PRIVADO DE CLIENTES · VERIFICACIÓN WHATSAPP OTP</span>
+        <div className="space-y-3 pb-5 border-b border-[#26262E]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#D9A05B]/15 border border-[#D9A05B]/40 text-[#D9A05B] text-xs font-mono-tabular font-bold">
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>ACCESO PRIVADO · WHATSAPP OTP</span>
+            </div>
+            {onClose && (
+              <CloseButton
+                onClick={onClose}
+                label="Cerrar"
+                alwaysShowLabel
+              />
+            )}
           </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6]">
-            Mi Ficha Capilar, Puntos VIP &amp; Historial
-          </h1>
-          <p className="text-xs sm:text-sm text-[#A1A1AA] max-w-lg mx-auto">
-            Para proteger tu privacidad, tu ficha técnica, historial de cortes y billetera de puntos solo son visibles tras verificar tu número de WhatsApp.
-          </p>
+          <div className="text-center space-y-1.5">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6]">
+              Mi Ficha Capilar, Puntos VIP &amp; Historial
+            </h1>
+            <p className="text-xs sm:text-sm text-[#A1A1AA] max-w-lg mx-auto">
+              Para proteger tu privacidad, tu ficha técnica, historial de cortes y billetera de puntos solo son visibles tras verificar tu número de WhatsApp.
+            </p>
+          </div>
         </div>
 
         {/* Selector de Pestaña: Iniciar Sesión vs Auto-Registro Rápido */}
@@ -774,6 +874,15 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
         {/* OPCIÓN 1: INICIAR SESIÓN (CLIENTE REGISTRADO CON OTP WHATSAPP) */}
         {authTab === 'login' && (
           <div className="space-y-5">
+            {prefillNotice && (
+              <div
+                role="status"
+                className="p-4 rounded-2xl bg-[#D9A05B]/15 border border-[#D9A05B]/50 text-xs sm:text-sm text-[#D9A05B] font-semibold flex items-center gap-2.5"
+              >
+                <ShieldCheck className="w-4 h-4 shrink-0 text-[#D9A05B]" />
+                <span>{prefillNotice}</span>
+              </div>
+            )}
             {loginError && (
               <div
                 role="alert"
@@ -1093,15 +1202,50 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onLogoutClient}
-          className="self-start sm:self-center min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#26262E] hover:border-[#ef4444] text-xs sm:text-sm font-bold text-[#F4F4F6] hover:text-[#ef4444] flex items-center gap-2 cursor-pointer transition-colors shrink-0"
-        >
-          <LogOut className="w-4 h-4" />
-          <span>Cerrar Sesión</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-center shrink-0">
+          <button
+            type="button"
+            onClick={onLogoutClient}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0B0B0D] border border-[#26262E] hover:border-[#ef4444] text-xs font-bold text-[#F4F4F6] hover:text-[#ef4444] flex items-center gap-2 cursor-pointer transition-colors shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Cerrar Sesión</span>
+          </button>
+          {onClose && (
+            <CloseButton
+              onClick={handleRequestCloseProfile}
+              label={t.nav.close}
+              alwaysShowLabel
+            />
+          )}
+        </div>
       </section>
+
+      <UnsavedChangesPrompt
+        isOpen={unsavedClosePromptOpen}
+        onKeepEditing={() => setUnsavedClosePromptOpen(false)}
+        onDiscardAndClose={() => {
+          if (initialClientSnapshotRef.current) {
+            onUpdateClient(initialClientSnapshotRef.current);
+          }
+          setIsProfileDirty(false);
+          setUnsavedClosePromptOpen(false);
+          onClose?.();
+        }}
+        onSaveAndClose={() => {
+          if (authenticatedClient) {
+            onUpdateClient({
+              ...authenticatedClient,
+              lastUpdatedDate: new Date().toISOString().slice(0, 10),
+            });
+            initialClientSnapshotRef.current = { ...authenticatedClient };
+          }
+          setIsProfileDirty(false);
+          setUnsavedClosePromptOpen(false);
+          triggerSaveToast(t.saveSystem.toastProfileSaved);
+          onClose?.();
+        }}
+      />
 
       {/* =====================================================================
           1. MI FICHA TÉCNICA & REFERENCIA VISUAL (SOLO DEL CLIENTE EN SESIÓN)
@@ -1185,11 +1329,66 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
             </div>
           </div>
 
-          {/* Formulario de Medidas Exactas */}
+          {/* Formulario de Medidas Exactas y Contacto VIP */}
           <form
             onSubmit={handleSaveOwnSpec}
             className="lg:col-span-8 bg-[#0B0B0D] border border-[#26262E] rounded-2xl p-5 sm:p-6 space-y-4"
           >
+            {/* Datos de Contacto y Barbero Habitual Editables */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pb-3 border-b border-[#26262E]">
+              <div>
+                <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                  Mi Nombre
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={authenticatedClient.clientName}
+                  onChange={(e) =>
+                    handleUpdateOwnSpecField('clientName', e.target.value)
+                  }
+                  className="w-full min-h-[44px] px-3.5 py-2 text-xs sm:text-sm bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                  Teléfono WhatsApp
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={authenticatedClient.clientPhone}
+                  onChange={(e) =>
+                    handleUpdateOwnSpecField('clientPhone', e.target.value)
+                  }
+                  className="w-full min-h-[44px] px-3.5 py-2 text-xs sm:text-sm font-mono-tabular bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                  Barbero Habitual
+                </label>
+                <select
+                  value={authenticatedClient.preferredBarberChairId}
+                  onChange={(e) =>
+                    handleUpdateOwnSpecField(
+                      'preferredBarberChairId',
+                      e.target.value
+                    )
+                  }
+                  className="w-full min-h-[44px] px-3 py-2 text-xs sm:text-sm bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                >
+                  {chairs.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Silla #0{c.number} · {c.barberName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-[#D9A05B] mb-1.5">
@@ -1281,6 +1480,7 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
                 onChange={(e) =>
                   handleUpdateOwnSpecField('specialNotes', e.target.value)
                 }
+                placeholder="Degradado bajo con navaja, sin rebajar arriba..."
                 className="w-full p-3.5 text-xs sm:text-sm bg-[#16161A] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
               />
             </div>
@@ -1295,13 +1495,13 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
                 </strong>
               </div>
 
-              <button
+              <SaveButton
                 type="submit"
-                className="min-h-[48px] px-6 py-3 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg transition-colors"
-              >
-                <Save className="w-4 h-4" />
-                <span>Actualizar Mis Notas de Corte</span>
-              </button>
+                label={t.saveSystem.saveProfile}
+                isDirty={isProfileDirty}
+                externalSavedTrigger={profileSavedTrigger}
+                toastMessage={t.saveSystem.toastProfileSaved}
+              />
             </div>
           </form>
         </div>

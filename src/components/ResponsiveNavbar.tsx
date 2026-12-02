@@ -26,6 +26,10 @@ import {
   BarberPoleIcon,
 } from './BarberIcons';
 import { ActiveSession } from '../types/auth';
+import { CloseButton } from './ui/CloseButton';
+import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useLanguage } from '../context/LanguageContext';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 export type NavSectionId =
   | 'cliente'
@@ -76,8 +80,11 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
   tvDisplayOpen = false,
   onOpenTvDisplay,
 }) => {
+  const { t } = useLanguage();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [tabletRailExpanded, setTabletRailExpanded] = useState(false);
+
+  useEscapeKey(() => setMobileDrawerOpen(false), mobileDrawerOpen);
 
   const isBarberOrAdmin =
     activeSession?.role === 'barber' || activeSession?.role === 'admin';
@@ -97,48 +104,48 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
   }> = [
     {
       id: 'cliente',
-      label: 'Reservar',
-      shortLabel: 'Reservar',
+      label: t.nav.book,
+      shortLabel: t.nav.book,
       description: 'Mapa de sillas en tiempo real y reserva en 3 pasos',
       visible: true,
       icon: BarberChairIcon,
     },
     {
       id: 'tryon',
-      label: 'Try-On IA',
-      shortLabel: 'Try-On IA',
+      label: t.nav.tryOn,
+      shortLabel: t.nav.tryOn,
       description: 'Espejo inteligente con tu rostro real',
       visible: true,
       icon: StraightRazorMirrorIcon,
     },
     {
       id: 'perfil',
-      label: 'Mi Ficha',
-      shortLabel: 'Mi Ficha',
+      label: t.nav.profile,
+      shortLabel: t.nav.profile,
       description: 'Ficha técnica de corte, puntos QR y propinas 1099',
       visible: true,
       icon: ClipperCalendarIcon,
     },
     {
       id: 'tienda',
-      label: 'Catálogo',
-      shortLabel: 'Catálogo',
+      label: t.nav.catalog,
+      shortLabel: t.nav.catalog,
       description: 'Cortes de autor y productos Caballero Lab',
       visible: true,
       icon: ScissorsCombIcon,
     },
     {
       id: 'barbero',
-      label: 'Mi Silla',
-      shortLabel: 'Mi Silla',
+      label: t.nav.myChair,
+      shortLabel: t.nav.myChair,
       description: 'Control de disponibilidad y agenda asignada',
       visible: isBarberOrAdmin,
       icon: ClipperCalendarIcon,
     },
     {
       id: 'admin',
-      label: 'Admin',
-      shortLabel: 'Admin',
+      label: t.nav.admin,
+      shortLabel: t.nav.admin,
       description: 'Usuarios RBAC, plano Drag & Drop y fiscalidad 1099',
       visible: isAdmin,
       icon: BarberPoleIcon,
@@ -187,7 +194,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                   {brandName}
                 </div>
                 <div className="text-[11px] sm:text-xs text-zinc-400 whitespace-nowrap">
-                  Sastrería Capilar Dominicana · Precisión Quirúrgica
+                  {t.brand.subtitle}
                 </div>
               </button>
             </div>
@@ -228,7 +235,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                         }`}
                       >
                         <Tv className="w-4 h-4 shrink-0" />
-                        <span>Pantalla TV</span>
+                        <span>{t.nav.tvScreen}</span>
                         <span
                           className={`px-1.5 py-0.5 rounded text-[9px] font-mono-tabular uppercase font-bold leading-none ${
                             tvDisplayOpen
@@ -245,10 +252,11 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
               })}
             </nav>
 
-            {/* Derecha: Indicadores y Utilidades Agrupadas
-                En móvil (< 768px): únicamente iconos compactos de Carrito + Acceso Equipo.
-                En tablet/escritorio (>= 768px): Píldora Sillas Libres + Badge VIP (Corona + Puntos) + Carrito + Equipo */}
+            {/* Derecha: Selector de Idioma (ES | EN | FR) + Indicadores + Carrito + Equipo */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Selector de Idioma Multilenguaje Global (ES | EN | FR) */}
+              <LanguageSwitcher compact />
+
               {/* Indicador Compacto de Sillas Libres (Visible en Tablet/Escritorio >= 768px) */}
               <button
                 type="button"
@@ -261,7 +269,7 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22C55E]" />
                 </span>
                 <span className="text-xs font-mono-tabular font-semibold text-[#F4F4F6]">
-                  {freeChairsCount}/{totalChairsCount} Libres
+                  {freeChairsCount}/{totalChairsCount} {t.nav.freeChairs}
                 </span>
               </button>
 
@@ -573,8 +581,14 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
           4. DRAWER MÓVIL PARA STAFF AUTENTICADO (BARBERO / ADMIN)
          ===================================================================== */}
       {mobileDrawerOpen && activeSession && (
-        <div className="md:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/75 backdrop-blur-xs">
-          <div className="bg-[#16161A] border-t-2 border-[#D9A05B] rounded-t-3xl p-5 pb-24 space-y-4 max-h-[82vh] overflow-y-auto shadow-2xl">
+        <div
+          onClick={() => setMobileDrawerOpen(false)}
+          className="md:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/70 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#16161A] border-t-2 border-[#D9A05B] rounded-t-3xl p-5 pb-24 space-y-4 max-h-[82vh] overflow-y-auto shadow-2xl"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-[#26262E]">
               <div className="flex items-center gap-2.5">
                 <BarberPoleIcon className="w-5 h-5 text-[#D9A05B]" active />
@@ -592,14 +606,14 @@ export const ResponsiveNavbar: React.FC<ResponsiveNavbarProps> = ({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setMobileDrawerOpen(false)}
-                className="min-h-[44px] min-w-[44px] rounded-xl bg-[#0B0B0D] border border-[#26262E] text-[#A1A1AA] flex items-center justify-center cursor-pointer"
-                aria-label="Cerrar menú"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <CloseButton
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  onSelectView('cliente');
+                }}
+                label="Cerrar Vista"
+                alwaysShowLabel
+              />
             </div>
 
             <div className="space-y-2.5">

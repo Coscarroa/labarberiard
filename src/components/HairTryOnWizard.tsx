@@ -29,7 +29,10 @@ import {
   DEMO_CLIENT_PORTRAIT_URL,
   PROGRESSIVE_AI_LOADING_STEPS,
 } from '../data/hairstyles';
-import { CameraCapture } from './CameraCapture';
+import {
+  CameraCapture,
+  stopAllActiveCameraStreams,
+} from './CameraCapture';
 import { StyleSelectionStep } from './StyleSelectionStep';
 import { BeforeAfterSlider } from './BeforeAfterSlider';
 import { useBarberShop } from '../context/BarberShopContext';
@@ -38,6 +41,8 @@ import {
   NORMALIZED_TRYON_HEIGHT,
   normalizeImageToAspect,
 } from '../utils/imageNormalization';
+import { CloseButton } from './ui/CloseButton';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 export interface BarberOption {
   id: string;
@@ -50,6 +55,7 @@ export interface HairTryOnWizardProps {
   brandName?: string;
   availableBarbers?: BarberOption[];
   onBookingConfirmed?: (payload: BookingPayload) => void;
+  onClose?: () => void;
 }
 
 const DEFAULT_BARBERS: BarberOption[] = [
@@ -128,8 +134,20 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
   brandName = 'LA BARBERÍA RD · CABALLERO LAB',
   availableBarbers = DEFAULT_BARBERS,
   onBookingConfirmed,
+  onClose,
 }) => {
   const { setAttachedTryOnCut } = useBarberShop();
+
+  const handleSafeCloseWizard = () => {
+    stopAllActiveCameraStreams();
+    if (onClose) {
+      onClose();
+    }
+  };
+
+  useEscapeKey(handleSafeCloseWizard, Boolean(onClose), {
+    lockBodyScroll: false,
+  });
   const [state, setState] = useState<TryOnState>({
     currentStep: 1,
     normalizedOriginalImage: null,
@@ -480,10 +498,10 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
   return (
     <div className="bg-[#0B0B0D] text-[#F4F4F6] rounded-3xl border border-[#26262E] p-4 sm:p-6 md:p-8 space-y-8">
       {/* =====================================================================
-          BARRA SUPERIOR DE PROGRESO (STEPPER UI — 4 VISTAS LIMPIAS)
+          BARRA SUPERIOR DE PROGRESO (STEPPER UI — 4 VISTAS LIMPIAS + CERRAR PROBADOR)
          ===================================================================== */}
       <div className="space-y-6">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#26262E]">
           <div>
             <div className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B]">
               {brandName} · EXPERIENCIA VIRTUAL IA
@@ -493,11 +511,21 @@ export const HairTryOnWizard: React.FC<HairTryOnWizardProps> = ({
             </h1>
           </div>
 
-          <div className="text-xs text-[#A1A1AA]">
-            Paso activo:{' '}
-            <strong className="text-[#D9A05B] font-mono-tabular">
-              0{state.currentStep} / 04
-            </strong>
+          <div className="flex flex-wrap items-center gap-3 self-start md:self-center">
+            <div className="px-3 py-2 rounded-xl bg-[#16161A] border border-[#26262E] text-xs text-[#A1A1AA]">
+              Paso activo:{' '}
+              <strong className="text-[#D9A05B] font-mono-tabular">
+                0{state.currentStep} / 04
+              </strong>
+            </div>
+
+            {onClose && (
+              <CloseButton
+                onClick={handleSafeCloseWizard}
+                label="Cerrar Probador"
+                alwaysShowLabel
+              />
+            )}
           </div>
         </div>
 

@@ -31,6 +31,8 @@ import {
   getClientVipLevel,
   parseClientFromQrPayload,
 } from '../utils/clientDirectoryStore';
+import { CloseButton } from './ui/CloseButton';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 export type QuickScanActionMode = 'open_profile' | 'quick_checkin';
 
@@ -403,6 +405,13 @@ export const QuickQrScannerModal: React.FC<QuickQrScannerModalProps> = ({
     setManualInput('');
   };
 
+  const handleSafeCloseScanner = useCallback(() => {
+    stopCameraStream();
+    onClose();
+  }, [stopCameraStream, onClose]);
+
+  useEscapeKey(handleSafeCloseScanner, isOpen);
+
   if (!isOpen) return null;
 
   const matchedVip = matchedResult
@@ -411,12 +420,16 @@ export const QuickQrScannerModal: React.FC<QuickQrScannerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-scan-modal-title"
+      onClick={handleSafeCloseScanner}
     >
-      <div className="w-full max-w-xl bg-[#16161A] border-2 border-[#D9A05B] rounded-3xl shadow-2xl overflow-hidden my-auto">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xl bg-[#16161A] border-2 border-[#D9A05B] rounded-3xl shadow-2xl overflow-hidden my-auto"
+      >
         {/* Cabecera del Escáner */}
         <div className="p-4 sm:p-5 border-b border-[#26262E] flex items-center justify-between gap-3 bg-[#0B0B0D]">
           <div className="flex items-center gap-3 min-w-0">
@@ -436,17 +449,11 @@ export const QuickQrScannerModal: React.FC<QuickQrScannerModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              stopCameraStream();
-              onClose();
-            }}
-            aria-label="Cerrar escáner QR"
-            className="min-h-[44px] min-w-[44px] rounded-xl bg-[#16161A] border border-[#26262E] hover:border-[#D9A05B] text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center justify-center cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <CloseButton
+            onClick={handleSafeCloseScanner}
+            label="Cerrar"
+            alwaysShowLabel
+          />
         </div>
 
         <div className="p-4 sm:p-6 space-y-5">

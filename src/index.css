@@ -90,7 +90,7 @@
   width: 100%;
   aspect-ratio: 4 / 3;
   min-height: 360px;
-  max-height: 520px;
+  max-height: 580px;
   touch-action: none;
   user-select: none;
   overflow: hidden;
@@ -99,15 +99,15 @@
 @media (min-width: 641px) {
   .barber-floor-canvas {
     aspect-ratio: 16 / 10;
-    min-height: 430px;
+    min-height: 450px;
   }
 }
 
 .barber-chair-node {
   position: absolute;
   transform: translate(-50%, -50%);
-  width: clamp(134px, 34vw, 178px);
-  min-height: 48px;
+  min-width: 52px;
+  min-height: 52px;
   transition: box-shadow 0.25s ease, border-color 0.25s ease, background-color 0.25s ease;
   will-change: transform, box-shadow;
 }

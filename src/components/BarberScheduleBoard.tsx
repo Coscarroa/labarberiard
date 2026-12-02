@@ -16,6 +16,7 @@ import {
   Calendar,
   Sparkles,
   MessageSquare,
+  Edit3,
 } from 'lucide-react';
 import {
   useBarberShop,
@@ -25,8 +26,11 @@ import {
   BarberAvailabilityStatus,
   Appointment,
 } from '../types/booking';
+import { SaveButton } from './ui/SaveButton';
+import { useLanguage } from '../context/LanguageContext';
 
 export const BarberScheduleBoard: React.FC = () => {
+  const { t } = useLanguage();
   const {
     barbers,
     appointments,
@@ -35,6 +39,14 @@ export const BarberScheduleBoard: React.FC = () => {
     triggerPreTurnWhatsAppReminder,
     updateAppointmentLifecycle,
   } = useBarberShop();
+
+  const [editingBarberId, setEditingBarberId] = useState<string | null>(null);
+  const [stationDrafts, setStationDrafts] = useState<
+    Record<
+      string,
+      { name: string; specialty: string; startHour: string; endHour: string }
+    >
+  >({});
 
   const [selectedDateIso, setSelectedDateIso] = useState<string>(
     calendarDays[0]?.dateIso || new Date().toISOString().split('T')[0]
@@ -150,29 +162,125 @@ export const BarberScheduleBoard: React.FC = () => {
             },
           ];
 
+          const draft = stationDrafts[barber.id] || {
+            name: barber.name,
+            specialty: barber.specialty,
+            startHour: barber.workHours.start,
+            endHour: barber.workHours.end,
+          };
+          const isEditingThisBarber = editingBarberId === barber.id;
+
           return (
             <div
               key={barber.id}
               className="bg-[#16161A] border border-[#26262E] rounded-2xl p-5 flex flex-col justify-between gap-4"
             >
-              <div className="flex items-start gap-3.5">
-                <img
-                  src={barber.avatarUrl}
-                  alt={barber.name}
-                  className="w-12 h-14 rounded-xl object-cover border border-[#26262E] shrink-0"
-                />
-                <div className="min-w-0">
-                  <div className="text-[11px] font-mono-tabular text-[#D9A05B] font-bold">
-                    SILLA #0{barber.chairNumber} · {barberDayCount} CITAS
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <img
+                    src={barber.avatarUrl}
+                    alt={draft.name}
+                    className="w-12 h-14 rounded-xl object-cover border border-[#26262E] shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-mono-tabular text-[#D9A05B] font-bold">
+                      SILLA #0{barber.chairNumber} · {barberDayCount} CITAS
+                    </div>
+                    <h3 className="font-display text-lg font-bold text-[#F4F4F6] truncate">
+                      {draft.name}
+                    </h3>
+                    <p className="text-[11px] text-[#A1A1AA] truncate">
+                      {draft.specialty}
+                    </p>
                   </div>
-                  <h3 className="font-display text-lg font-bold text-[#F4F4F6] truncate">
-                    {barber.name}
-                  </h3>
-                  <p className="text-[11px] text-[#A1A1AA] truncate">
-                    {barber.specialty}
-                  </p>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isEditingThisBarber) {
+                      setEditingBarberId(null);
+                    } else {
+                      setStationDrafts((prev) => ({
+                        ...prev,
+                        [barber.id]: {
+                          name: draft.name,
+                          specialty: draft.specialty,
+                          startHour: draft.startHour,
+                          endHour: draft.endHour,
+                        },
+                      }));
+                      setEditingBarberId(barber.id);
+                    }
+                  }}
+                  title="Editar estación"
+                  className="p-2 rounded-lg bg-[#0B0B0D] border border-[#26262E] hover:border-[#D9A05B] text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer shrink-0"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
               </div>
+
+              {isEditingThisBarber && (
+                <div className="p-3 rounded-xl bg-[#0B0B0D] border border-[#D9A05B]/40 space-y-2.5">
+                  <input
+                    type="text"
+                    value={draft.name}
+                    onChange={(e) =>
+                      setStationDrafts((prev) => ({
+                        ...prev,
+                        [barber.id]: { ...draft, name: e.target.value },
+                      }))
+                    }
+                    placeholder="Nombre del barbero"
+                    className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[#16161A] border border-[#26262E] rounded-lg text-[#F4F4F6]"
+                  />
+                  <input
+                    type="text"
+                    value={draft.specialty}
+                    onChange={(e) =>
+                      setStationDrafts((prev) => ({
+                        ...prev,
+                        [barber.id]: { ...draft, specialty: e.target.value },
+                      }))
+                    }
+                    placeholder="Especialidad técnica"
+                    className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[#16161A] border border-[#26262E] rounded-lg text-[#F4F4F6]"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="time"
+                      value={draft.startHour}
+                      onChange={(e) =>
+                        setStationDrafts((prev) => ({
+                          ...prev,
+                          [barber.id]: { ...draft, startHour: e.target.value },
+                        }))
+                      }
+                      className="min-h-[36px] px-2.5 py-1 text-xs font-mono-tabular bg-[#16161A] border border-[#26262E] rounded-lg text-[#F4F4F6]"
+                    />
+                    <input
+                      type="time"
+                      value={draft.endHour}
+                      onChange={(e) =>
+                        setStationDrafts((prev) => ({
+                          ...prev,
+                          [barber.id]: { ...draft, endHour: e.target.value },
+                        }))
+                      }
+                      className="min-h-[36px] px-2.5 py-1 text-xs font-mono-tabular bg-[#16161A] border border-[#26262E] rounded-lg text-[#F4F4F6]"
+                    />
+                  </div>
+                  <SaveButton
+                    label={t.saveSystem.saveChanges}
+                    size="sm"
+                    fullWidth
+                    toastMessage={t.saveSystem.toastBarberSaved}
+                    onSave={() => {
+                      window.setTimeout(() => setEditingBarberId(null), 500);
+                    }}
+                  />
+                </div>
+              )}
 
               {/* Botonera 1-Clic de Estado */}
               <div className="grid grid-cols-3 gap-1.5">

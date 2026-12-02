@@ -20,7 +20,10 @@ import {
   ToggleLeft,
   ToggleRight,
   TrendingUp,
+  Edit3,
 } from 'lucide-react';
+import { SaveButton } from './ui/SaveButton';
+import { useLanguage } from '../context/LanguageContext';
 
 export interface SponsoredPlacement {
   id: string;
@@ -274,9 +277,13 @@ export const SponsoredShowcaseStrip: React.FC<{
  * Panel Administrativo de Monetización por Vistas e Interacción (CRUD + Analítica)
  */
 export const SponsoredMonetizationAdmin: React.FC = () => {
+  const { t } = useLanguage();
   const [slots, setSlots] = useState<SponsoredPlacement[]>(() =>
     loadSponsoredPlacements()
   );
+  const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
+  const [isDirty, setIsDirty] = useState<boolean>(false);
+  const [savedTrigger, setSavedTrigger] = useState<number>(0);
   const [form, setForm] = useState({
     sponsorName: '',
     headline: '',
@@ -311,24 +318,51 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
     if (form.sponsorName.trim().length < 2 || form.headline.trim().length < 3) {
       return;
     }
-    const newItem: SponsoredPlacement = {
-      id: `sp-${Date.now()}`,
-      sponsorName: form.sponsorName.trim(),
-      headline: form.headline.trim(),
-      offerText: form.offerText.trim() || 'Promoción local en Scranton, PA.',
-      ctaLabel: form.ctaLabel.trim() || 'Ver Oferta',
-      targetUrl: isSafeExternalOrAnchorUrl(form.targetUrl)
-        ? form.targetUrl.trim()
-        : '#tienda',
-      cpmUsd: Math.max(1, Number(form.cpmUsd) || 15),
-      cpcUsd: Math.max(0.05, Number(form.cpcUsd) || 0.35),
-      impressions: 0,
-      clicks: 0,
-      active: true,
-    };
-    const updated = [newItem, ...slots];
-    saveSponsoredPlacements(updated);
-    setSlots(updated);
+
+    if (editingSlotId) {
+      const updated = slots.map((item) =>
+        item.id === editingSlotId
+          ? {
+              ...item,
+              sponsorName: form.sponsorName.trim(),
+              headline: form.headline.trim(),
+              offerText:
+                form.offerText.trim() || 'Promoción local en Scranton, PA.',
+              ctaLabel: form.ctaLabel.trim() || 'Ver Oferta',
+              targetUrl: isSafeExternalOrAnchorUrl(form.targetUrl)
+                ? form.targetUrl.trim()
+                : '#tienda',
+              cpmUsd: Math.max(1, Number(form.cpmUsd) || 15),
+              cpcUsd: Math.max(0.05, Number(form.cpcUsd) || 0.35),
+            }
+          : item
+      );
+      saveSponsoredPlacements(updated);
+      setSlots(updated);
+      setEditingSlotId(null);
+    } else {
+      const newItem: SponsoredPlacement = {
+        id: `sp-${Date.now()}`,
+        sponsorName: form.sponsorName.trim(),
+        headline: form.headline.trim(),
+        offerText: form.offerText.trim() || 'Promoción local en Scranton, PA.',
+        ctaLabel: form.ctaLabel.trim() || 'Ver Oferta',
+        targetUrl: isSafeExternalOrAnchorUrl(form.targetUrl)
+          ? form.targetUrl.trim()
+          : '#tienda',
+        cpmUsd: Math.max(1, Number(form.cpmUsd) || 15),
+        cpcUsd: Math.max(0.05, Number(form.cpcUsd) || 0.35),
+        impressions: 0,
+        clicks: 0,
+        active: true,
+      };
+      const updated = [newItem, ...slots];
+      saveSponsoredPlacements(updated);
+      setSlots(updated);
+    }
+
+    setIsDirty(false);
+    setSavedTrigger((n) => n + 1);
     setForm({
       sponsorName: '',
       headline: '',
@@ -338,6 +372,20 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
       cpmUsd: '18',
       cpcUsd: '0.45',
     });
+  };
+
+  const handleStartEditSlot = (slot: SponsoredPlacement) => {
+    setEditingSlotId(slot.id);
+    setForm({
+      sponsorName: slot.sponsorName,
+      headline: slot.headline,
+      offerText: slot.offerText,
+      ctaLabel: slot.ctaLabel,
+      targetUrl: slot.targetUrl,
+      cpmUsd: String(slot.cpmUsd),
+      cpcUsd: String(slot.cpcUsd),
+    });
+    setIsDirty(true);
   };
 
   const handleToggleActive = (id: string) => {
@@ -407,14 +455,39 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Formulario Nuevo Espacio Patrocinado */}
+        {/* Formulario Espacio Patrocinado y Configuración Publicitaria */}
         <form
           onSubmit={handleAddSponsor}
           className="lg:col-span-5 p-5 rounded-2xl bg-[#090A0F] border border-[#26262E] space-y-3.5"
         >
-          <h3 className="font-display text-xl font-bold text-[#F4F4F6]">
-            Nuevo Espacio Patrocinado
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-xl font-bold text-[#F4F4F6]">
+              {editingSlotId
+                ? 'Editar Espacio Patrocinado'
+                : 'Nuevo Espacio Patrocinado'}
+            </h3>
+            {editingSlotId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingSlotId(null);
+                  setIsDirty(false);
+                  setForm({
+                    sponsorName: '',
+                    headline: '',
+                    offerText: '',
+                    ctaLabel: 'Ver Beneficio',
+                    targetUrl: 'https://wa.me/15705550199',
+                    cpmUsd: '18',
+                    cpcUsd: '0.45',
+                  });
+                }}
+                className="text-xs text-[#A1A1AA] hover:text-[#F4F4F6] underline cursor-pointer"
+              >
+                Cancelar edición
+              </button>
+            )}
+          </div>
           <div>
             <label className="block text-xs font-semibold text-[#F4F4F6] mb-1">
               Negocio Patrocinador *
@@ -424,9 +497,10 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
               required
               placeholder="Ej. Café Cibao Scranton"
               value={form.sponsorName}
-              onChange={(e) =>
-                setForm({ ...form, sponsorName: e.target.value })
-              }
+              onChange={(e) => {
+                setIsDirty(true);
+                setForm({ ...form, sponsorName: e.target.value });
+              }}
               className="w-full min-h-[44px] px-3.5 py-2 text-xs bg-[#14151D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
             />
           </div>
@@ -439,7 +513,10 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
               required
               placeholder="Ej. 15% OFF presentando tu QR VIP"
               value={form.headline}
-              onChange={(e) => setForm({ ...form, headline: e.target.value })}
+              onChange={(e) => {
+                setIsDirty(true);
+                setForm({ ...form, headline: e.target.value });
+              }}
               className="w-full min-h-[44px] px-3.5 py-2 text-xs bg-[#14151D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
             />
           </div>
@@ -451,7 +528,10 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
               type="text"
               placeholder="Ubicación o beneficio exclusivo"
               value={form.offerText}
-              onChange={(e) => setForm({ ...form, offerText: e.target.value })}
+              onChange={(e) => {
+                setIsDirty(true);
+                setForm({ ...form, offerText: e.target.value });
+              }}
               className="w-full min-h-[44px] px-3.5 py-2 text-xs bg-[#14151D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
             />
           </div>
@@ -465,7 +545,10 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
                 step="1"
                 min="1"
                 value={form.cpmUsd}
-                onChange={(e) => setForm({ ...form, cpmUsd: e.target.value })}
+                onChange={(e) => {
+                  setIsDirty(true);
+                  setForm({ ...form, cpmUsd: e.target.value });
+                }}
                 className="w-full min-h-[44px] px-3 py-2 text-xs font-mono-tabular bg-[#14151D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
               />
             </div>
@@ -478,7 +561,10 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
                 step="0.05"
                 min="0.05"
                 value={form.cpcUsd}
-                onChange={(e) => setForm({ ...form, cpcUsd: e.target.value })}
+                onChange={(e) => {
+                  setIsDirty(true);
+                  setForm({ ...form, cpcUsd: e.target.value });
+                }}
                 className="w-full min-h-[44px] px-3 py-2 text-xs font-mono-tabular bg-[#14151D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
               />
             </div>
@@ -490,17 +576,22 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
             <input
               type="text"
               value={form.targetUrl}
-              onChange={(e) => setForm({ ...form, targetUrl: e.target.value })}
+              onChange={(e) => {
+                setIsDirty(true);
+                setForm({ ...form, targetUrl: e.target.value });
+              }}
               className="w-full min-h-[44px] px-3.5 py-2 text-xs font-mono-tabular bg-[#14151D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
             />
           </div>
-          <button
+
+          <SaveButton
             type="submit"
-            className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#090A0F] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Publicar Espacio Patrocinado</span>
-          </button>
+            label={t.saveSystem.saveSettings}
+            isDirty={isDirty}
+            externalSavedTrigger={savedTrigger}
+            toastMessage={t.saveSystem.toastSettingsSaved}
+            fullWidth
+          />
         </form>
 
         {/* Listado de Espacios y Analítica en Vivo */}
@@ -550,6 +641,15 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    onClick={() => handleStartEditSlot(slot)}
+                    title="Editar configuración de este patrocinador"
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#14151D] border border-[#26262E] hover:border-[#D9A05B] text-xs font-bold text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-[#D9A05B]" />
+                    <span>Editar</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleToggleActive(slot.id)}
                     className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#14151D] border border-[#26262E] hover:border-[#D9A05B] text-xs font-bold text-[#F4F4F6] flex items-center gap-1.5 cursor-pointer"
                   >
@@ -572,6 +672,16 @@ export const SponsoredMonetizationAdmin: React.FC = () => {
               </div>
             );
           })}
+
+          <div className="pt-2 flex justify-end">
+            <SaveButton
+              label={t.saveSystem.saveSettings}
+              toastMessage={t.saveSystem.toastSettingsSaved}
+              onSave={() => {
+                saveSponsoredPlacements(slots);
+              }}
+            />
+          </div>
         </div>
       </div>
     </section>

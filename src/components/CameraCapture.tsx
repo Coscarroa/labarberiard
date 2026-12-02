@@ -12,6 +12,29 @@ import {
   normalizeImageToAspect,
   normalizeVideoFrameToAspect,
 } from '../utils/imageNormalization';
+import { CloseButton } from './ui/CloseButton';
+
+export const STOP_TRYON_CAMERA_EVENT = 'rd-stop-tryon-camera';
+
+/**
+ * Detiene de forma segura todos los tracks de cualquier MediaStream activo en el documento
+ * antes de cerrar el Probador Virtual IA.
+ */
+export function stopAllActiveCameraStreams(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(STOP_TRYON_CAMERA_EVENT));
+  }
+  if (typeof document !== 'undefined') {
+    const videos = document.querySelectorAll('video');
+    videos.forEach((videoEl) => {
+      const stream = videoEl.srcObject as MediaStream | null;
+      if (stream && typeof stream.getTracks === 'function') {
+        stream.getTracks().forEach((track) => track.stop());
+      }
+      videoEl.srcObject = null;
+    });
+  }
+}
 
 export interface CameraCaptureProps {
   currentPhotoUrl: string | null;
@@ -39,11 +62,23 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+    if (videoRef.current && videoRef.current.srcObject) {
+      const vidStream = videoRef.current.srcObject as MediaStream;
+      if (vidStream && typeof vidStream.getTracks === 'function') {
+        vidStream.getTracks().forEach((track) => track.stop());
+      }
+      videoRef.current.srcObject = null;
+    }
     setIsStreaming(false);
   };
 
   useEffect(() => {
+    const handleGlobalStop = () => {
+      stopCameraStream();
+    };
+    window.addEventListener(STOP_TRYON_CAMERA_EVENT, handleGlobalStop);
     return () => {
+      window.removeEventListener(STOP_TRYON_CAMERA_EVENT, handleGlobalStop);
       stopCameraStream();
     };
   }, []);
@@ -272,6 +307,15 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                 muted
                 className="w-full h-full object-cover scale-x-[-1]"
               />
+
+              {/* Botón superior derecho para apagar la cámara en cualquier momento */}
+              <div className="absolute top-3 right-3 z-10">
+                <CloseButton
+                  onClick={stopCameraStream}
+                  label="Apagar Cámara"
+                  alwaysShowLabel
+                />
+              </div>
 
               {/* Guía Ovalada Facial Sutil */}
               <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">

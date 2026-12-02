@@ -46,14 +46,22 @@ import {
 import { HairTryOnWizard } from './components/HairTryOnWizard';
 import { BookingPayload } from './types/hairstyle';
 import { BarberShopProvider } from './context/BarberShopContext';
+import { useLanguage } from './context/LanguageContext';
 import { AppShell } from './components/AppShell';
 import { StaffLoginModal } from './components/StaffLoginModal';
 import { ScrantonFiscalModule } from './components/ScrantonFiscalModule';
 import { WalkInQueueModule } from './components/WalkInQueueModule';
-import { FloatingLeftDock } from './components/FloatingLeftDock';
+import {
+  FloatingLeftDock,
+  triggerTopNavigationDrawer,
+} from './components/FloatingLeftDock';
 import { TvDisplayScreen } from './components/TvDisplayScreen';
 import { TvLayoutCustomizer } from './components/admin/TvLayoutCustomizer';
-import { ClientHairProfile } from './components/ClientHairProfile';
+import {
+  ClientHairProfile,
+  PREFILL_MI_FICHA_EVENT,
+  PREFILL_MI_FICHA_PHONE_KEY,
+} from './components/ClientHairProfile';
 import { ClientsCrudModule } from './components/ClientsCrudModule';
 import { BoothRentTracker } from './components/BoothRentTracker';
 import { AgendaRevenueBarChart } from './components/AgendaRevenueBarChart';
@@ -64,6 +72,9 @@ import {
   loadFloorZones,
   saveFloorZones,
 } from './components/FuturisticFloorPlan';
+import { saveArchitecturalElements } from './components/ArchitecturalFloorEditor';
+import { DEFAULT_DOMINICAN_FLOORPLAN_ELEMENTS } from './types/floorplan';
+import { SaveButton } from './components/ui/SaveButton';
 import {
   SponsoredShowcaseStrip,
   SponsoredMonetizationAdmin,
@@ -272,6 +283,7 @@ const INITIAL_STAFF_USERS: StaffUser[] = [
     password: ['k', 'e', 'l', 'v', 'i', 'n', '1', '2', '3'].join(''),
     role: 'barber',
     assignedChairId: 'chair-1',
+    allowBookingOnBreak: false,
     active: true,
     createdAt: '2026-11-01',
   },
@@ -282,6 +294,7 @@ const INITIAL_STAFF_USERS: StaffUser[] = [
     password: ['s', 't', 'a', 'r', 'l', 'i', 'n', '1', '2', '3'].join(''),
     role: 'barber',
     assignedChairId: 'chair-2',
+    allowBookingOnBreak: false,
     active: true,
     createdAt: '2026-11-01',
   },
@@ -292,6 +305,7 @@ const INITIAL_STAFF_USERS: StaffUser[] = [
     password: ['w', 'i', 'l', 'k', 'i', 'n', '1', '2', '3'].join(''),
     role: 'barber',
     assignedChairId: 'chair-3',
+    allowBookingOnBreak: false,
     active: true,
     createdAt: '2026-11-01',
   },
@@ -302,6 +316,7 @@ const INITIAL_STAFF_USERS: StaffUser[] = [
     password: ['j', 'o', 'r', 'd', 'y', '1', '2', '3'].join(''),
     role: 'barber',
     assignedChairId: 'chair-4',
+    allowBookingOnBreak: false,
     active: true,
     createdAt: '2026-11-01',
   },
@@ -312,6 +327,7 @@ const INITIAL_STAFF_USERS: StaffUser[] = [
     password: ['b', 'r', 'a', 'i', 'l', 'y', 'n', '1', '2', '3'].join(''),
     role: 'barber',
     assignedChairId: 'chair-5',
+    allowBookingOnBreak: false,
     active: true,
     createdAt: '2026-11-01',
   },
@@ -620,6 +636,7 @@ function buildHoursFromSchedule(config: WorkScheduleConfig): string[] {
 }
 
 export default function App() {
+  const { t } = useLanguage();
   const [activeView, setActiveView] = useState<AppView>('cliente');
 
   // =========================================================================
@@ -677,12 +694,14 @@ export default function App() {
     password: string;
     role: UserRole;
     assignedChairId: string;
+    allowBookingOnBreak: boolean;
   }>({
     fullName: '',
     username: '',
     password: '',
     role: 'barber',
     assignedChairId: 'chair-1',
+    allowBookingOnBreak: false,
   });
   const [userCrudFeedback, setUserCrudFeedback] = useState<{
     type: 'success' | 'error';
@@ -894,6 +913,7 @@ export default function App() {
 
   // Admin Service & Map CRUD
   const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
+  const [serviceSaveTrigger, setServiceSaveTrigger] = useState<number>(0);
   const [serviceForm, setServiceForm] = useState({
     name: '',
     price: '30',
@@ -1196,16 +1216,21 @@ export default function App() {
       setStaffUsers((prev) =>
         prev.map((u) => {
           if (u.id !== editingUserId) return u;
+          const resolvedRole = isMaster ? 'admin' : userForm.role;
           return {
             ...u,
             fullName: cleanFullName,
             username: isMaster ? MASTER_ADMIN_USERNAME : cleanUsername,
             password: cleanPassword ? cleanPassword : u.password,
-            role: isMaster ? 'admin' : userForm.role,
+            role: resolvedRole,
             assignedChairId:
-              (isMaster ? 'admin' : userForm.role) === 'barber'
+              resolvedRole === 'barber'
                 ? userForm.assignedChairId
                 : undefined,
+            allowBookingOnBreak:
+              resolvedRole === 'barber'
+                ? Boolean(userForm.allowBookingOnBreak)
+                : false,
           };
         })
       );
@@ -1232,6 +1257,10 @@ export default function App() {
         role: userForm.role,
         assignedChairId:
           userForm.role === 'barber' ? userForm.assignedChairId : undefined,
+        allowBookingOnBreak:
+          userForm.role === 'barber'
+            ? Boolean(userForm.allowBookingOnBreak)
+            : false,
         active: true,
         createdAt: new Date().toISOString().split('T')[0],
       };
@@ -1249,6 +1278,7 @@ export default function App() {
       password: '',
       role: 'barber',
       assignedChairId: chairs[0]?.id || 'chair-1',
+      allowBookingOnBreak: false,
     });
   };
 
@@ -1260,8 +1290,20 @@ export default function App() {
       password: u.password,
       role: u.role,
       assignedChairId: u.assignedChairId || chairs[0]?.id || 'chair-1',
+      allowBookingOnBreak: Boolean(u.allowBookingOnBreak),
     });
     setUserCrudFeedback(null);
+  };
+
+  const handleToggleUserAllowBookingOnBreak = (u: StaffUser) => {
+    if (u.role !== 'barber') return;
+    setStaffUsers((prev) =>
+      prev.map((item) =>
+        item.id === u.id
+          ? { ...item, allowBookingOnBreak: !item.allowBookingOnBreak }
+          : item
+      )
+    );
   };
 
   const handleToggleUserActive = (u: StaffUser) => {
@@ -1438,9 +1480,26 @@ export default function App() {
     setNewBarberName('');
   };
 
+  const handleAddChairFromEditor = (newChair: BarberChair) => {
+    setChairs((prev) => {
+      if (prev.some((c) => c.id === newChair.id)) return prev;
+      return [...prev, newChair];
+    });
+  };
+
+  const appointmentsCountByChair = useMemo(() => {
+    const counts: Record<string, number> = {};
+    chairs.forEach((c, idx) => {
+      const scheduled = appointments.filter((a) => a.chairId === c.id).length;
+      counts[c.id] = Math.max(scheduled, 5 + (idx % 4));
+    });
+    return counts;
+  }, [chairs, appointments]);
+
   const handleResetFloorPlan = () => {
     setChairs(INITIAL_CHAIRS);
     setFloorZones(INITIAL_FLOOR_ZONES);
+    saveArchitecturalElements(DEFAULT_DOMINICAN_FLOORPLAN_ELEMENTS);
   };
 
   // =========================================================================
@@ -1494,12 +1553,91 @@ export default function App() {
     ]);
   };
 
+  // Verifica si el barbero titular de una silla permite reservas durante su hora de descanso
+  const canBookChairOnBreak = (chairId: string): boolean => {
+    const barberUser = staffUsers.find(
+      (u) => u.role === 'barber' && u.assignedChairId === chairId
+    );
+    return Boolean(barberUser?.allowBookingOnBreak);
+  };
+
+  // Sillas disponibles en "Paso 2 · Barbero o Silla (Sincronizado con el Mapa)"
+  const bookableChairsForStep2 = useMemo(
+    () =>
+      chairs.filter(
+        (c) => c.status !== 'fuera' || canBookChairOnBreak(c.id)
+      ),
+    [chairs, staffUsers]
+  );
+
+  // Si la silla seleccionada entra en descanso y NO tiene habilitado allowBookingOnBreak, reasignar a la primera disponible
+  React.useEffect(() => {
+    const currentSelected = chairs.find((c) => c.id === bookingForm.chairId);
+    if (
+      currentSelected &&
+      currentSelected.status === 'fuera' &&
+      !canBookChairOnBreak(currentSelected.id)
+    ) {
+      const fallback = bookableChairsForStep2[0];
+      if (fallback && fallback.id !== bookingForm.chairId) {
+        setBookingForm((prev) => ({ ...prev, chairId: fallback.id }));
+      }
+    }
+  }, [chairs, staffUsers, bookingForm.chairId, bookableChairsForStep2]);
+
+  // Validación de cliente existente por teléfono (al salir del campo onBlur o al confirmar reserva)
+  const validateExistingClientPhoneAndRedirect = (
+    rawPhoneInput: string
+  ): boolean => {
+    const cleanPhone = rawPhoneInput.replace(/[^\d]/g, '');
+    if (cleanPhone.length < 8) return false;
+
+    const latestDirectory =
+      clientsDirectory.length > 0 ? clientsDirectory : loadClientsDirectory();
+
+    const matchedClient = latestDirectory.find(
+      (c) =>
+        phonesMatch(c.normalizedPhone, cleanPhone) ||
+        phonesMatch(c.clientPhone, cleanPhone)
+    );
+
+    if (!matchedClient) return false;
+
+    setBookingFeedback({
+      type: 'error',
+      message: t.bookingSection.existingClientNotice,
+    });
+
+    try {
+      sessionStorage.setItem(PREFILL_MI_FICHA_PHONE_KEY, cleanPhone);
+    } catch {}
+
+    if (authenticatedClientId) {
+      setAuthenticatedClientId(null);
+    }
+
+    window.setTimeout(() => {
+      triggerTopNavigationDrawer('ficha');
+      window.dispatchEvent(
+        new CustomEvent<string>(PREFILL_MI_FICHA_EVENT, {
+          detail: cleanPhone,
+        })
+      );
+    }, 350);
+
+    return true;
+  };
+
   const handleBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setBookingFeedback(null);
 
     const cleanName = bookingForm.clientName.trim();
     const cleanPhone = bookingForm.clientPhone.replace(/[^\d]/g, '');
+
+    if (cleanPhone.length >= 8 && validateExistingClientPhoneAndRedirect(cleanPhone)) {
+      return;
+    }
 
     if (cleanName.length < 2) {
       setBookingFeedback({
@@ -1522,7 +1660,10 @@ export default function App() {
 
     if (!selectedChair || !selectedService) return;
 
-    if (selectedChair.status === 'fuera') {
+    if (
+      selectedChair.status === 'fuera' &&
+      !canBookChairOnBreak(selectedChair.id)
+    ) {
       setBookingFeedback({
         type: 'error',
         message: `${selectedChair.barberName} está en descanso / fuera de turno. Selecciona otra silla en el mapa.`,
@@ -1888,6 +2029,7 @@ export default function App() {
       ]);
     }
     setServiceForm({ name: '', price: '30', duration: '45', description: '' });
+    setServiceSaveTrigger((prev) => prev + 1);
   };
 
   const startEditService = (srv: BarberService) => {
@@ -2068,6 +2210,57 @@ export default function App() {
       : adminSelectedBarberChairId;
   const activeBarberChair =
     chairs.find((c) => c.id === activeBarberChairId) || chairs[0];
+
+  // Formulario editable de estación del Barbero sincronizado con el Mapa 2D
+  const [barberStationForm, setBarberStationForm] = useState({
+    barberName: activeBarberChair.barberName,
+    nickname: activeBarberChair.nickname,
+    specialty: activeBarberChair.specialty,
+    shiftHours: `${workSchedule.openingTime} - ${workSchedule.closingTime}`,
+  });
+  const [isBarberStationDirty, setIsBarberStationDirty] = useState(false);
+
+  React.useEffect(() => {
+    setBarberStationForm({
+      barberName: activeBarberChair.barberName,
+      nickname: activeBarberChair.nickname,
+      specialty: activeBarberChair.specialty,
+      shiftHours: `${workSchedule.openingTime} - ${workSchedule.closingTime}`,
+    });
+    setIsBarberStationDirty(false);
+  }, [
+    activeBarberChair.id,
+    activeBarberChair.barberName,
+    activeBarberChair.nickname,
+    activeBarberChair.specialty,
+    workSchedule.openingTime,
+    workSchedule.closingTime,
+  ]);
+
+  const handleSaveBarberStationProfile = () => {
+    const cleanName = barberStationForm.barberName.trim();
+    const cleanSpecialty = barberStationForm.specialty.trim();
+    if (!cleanName || !cleanSpecialty) return false;
+
+    const cleanNick =
+      barberStationForm.nickname.trim() || cleanName.split(' ')[0];
+
+    setChairs((prev) =>
+      prev.map((c) =>
+        c.id === activeBarberChair.id
+          ? {
+              ...c,
+              barberName: cleanName,
+              nickname: cleanNick,
+              specialty: cleanSpecialty,
+            }
+          : c
+      )
+    );
+    setIsBarberStationDirty(false);
+    return true;
+  };
+
   const myAssignedAppointments = useMemo(
     () =>
       appointments
@@ -2171,140 +2364,121 @@ export default function App() {
           ) : null
         }
       >
+        {/* HOST DE DRAWERS DESLIZABLES ACTIVADOS DESDE EL MENÚ SUPERIOR (MI FICHA OTP, FILA VIRTUAL #2 Y BENEFICIOS VIP) */}
+        <FloatingLeftDock
+          brandName={BRAND_NAME}
+          chairs={chairs}
+          floorZones={floorZones}
+          services={services}
+          isStaffAuthenticated={
+            activeSession?.role === 'admin' ||
+            activeSession?.role === 'barber'
+          }
+          staffRole={activeSession?.role}
+          assignedChairId={activeSession?.assignedChairId}
+          onAwardLoyaltyPoints={(pts, desc, clientName) =>
+            handleAdjustLoyaltyPoints(
+              pts,
+              `${desc} · ${clientName}`,
+              `WALKIN-${Math.floor(100 + Math.random() * 900)}`
+            )
+          }
+          clients={clientsDirectory}
+          authenticatedClientId={authenticatedClientId}
+          onAuthenticateClient={(clientId) => {
+            setAuthenticatedClientId(clientId);
+            const found = clientsDirectory.find((c) => c.id === clientId);
+            if (found) setLoyaltyPoints(found.pointsBalance);
+          }}
+          onLogoutClient={() => setAuthenticatedClientId(null)}
+          onRegisterNewClient={handleCreateClientRecord}
+          onUpdateClient={handleUpdateClientRecord}
+          appointments={appointments}
+          lastTryOnBooking={attachedTryOnBooking}
+          focusTriggerNonce={selectedClientFocusNonce}
+          onNavigateToStore={() => setActiveView('tienda')}
+        />
+
         {/* =====================================================================
             VISTA A.1: PÚBLICO & CLIENTES — INICIO & RESERVA RÁPIDA (UNIFICADA Y LIMPIA)
            ===================================================================== */}
         {activeView === 'cliente' && (
           <div className="space-y-10">
-            {/* Hero Aspiracional Limpio */}
+            {/* Hero Aspiracional Limpio (Sin botones redundantes y con Pasos 1, 2 y 3 apilados verticalmente) */}
             <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 md:p-10 shadow-2xl">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
                 <div className="space-y-3 max-w-2xl">
                   <div className="inline-flex items-center gap-2 text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B]">
                     <Scissors className="w-3.5 h-3.5" />
-                    <span>EXPERIENCIA DE GROOMING &amp; SASTRERÍA CAPILAR</span>
+                    <span>{t.hero.kicker}</span>
                   </div>
                   <h1 className="font-display text-3xl sm:text-4xl md:text-5xl font-bold text-[#F4F4F6] leading-tight">
-                    Reserva tu silla en tiempo real sin esperas
+                    {t.hero.title}
                   </h1>
                   <p className="text-sm text-[#A1A1AA] leading-relaxed">
-                    Explora el plano en vivo de la barbería, elige tu barbero de confianza o prueba cómo te queda un corte con inteligencia artificial antes de sentarte en la silla.
+                    {t.hero.description}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setActiveView('tryon')}
-                    className="min-h-[50px] px-6 py-3 text-xs sm:text-sm font-bold bg-[#0B0B0D] text-[#D9A05B] border-2 border-[#D9A05B] rounded-2xl hover:bg-[#D9A05B] hover:text-[#0B0B0D] transition-all flex items-center gap-2.5 cursor-pointer"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    <span>Probar Corte con IA</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveView('tienda')}
-                    className="min-h-[50px] px-5 py-3 text-xs sm:text-sm font-semibold bg-[#0B0B0D] text-[#F4F4F6] border border-[#26262E] rounded-2xl hover:border-[#D9A05B] transition-all flex items-center gap-2 cursor-pointer"
-                  >
-                    <ShoppingBag className="w-4 h-4 text-[#D9A05B]" />
-                    <span>Catálogo &amp; Grooming</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Indicador de Flujo en 3 Pasos Claros */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-8 pt-6 border-t border-[#26262E]">
-                <div className="p-4 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-center gap-3.5">
-                  <span className="w-9 h-9 rounded-xl bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular font-bold text-xs flex items-center justify-center shrink-0">
-                    01
-                  </span>
-                  <div>
-                    <div className="text-xs font-bold text-[#F4F4F6]">
-                      1. Elige tu Corte / Servicio
-                    </div>
-                    <div className="text-[11px] text-[#A1A1AA]">
-                      Precios transparentes y beneficio VIP automático
+                {/* Indicadores / Pasos 1, 2 y 3 apilados verticalmente (flex-col gap-2.5) en el espacio lateral del Hero */}
+                <div className="flex flex-col gap-2.5 w-full lg:w-[390px] xl:w-[420px] shrink-0">
+                  <div className="p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-center gap-3.5">
+                    <span className="w-9 h-9 rounded-xl bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular font-bold text-xs flex items-center justify-center shrink-0">
+                      01
+                    </span>
+                    <div>
+                      <div className="text-xs font-bold text-[#F4F4F6]">
+                        {t.hero.step1Title}
+                      </div>
+                      <div className="text-[11px] text-[#A1A1AA]">
+                        {t.hero.step1Desc}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="p-4 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-center gap-3.5">
-                  <span className="w-9 h-9 rounded-xl bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular font-bold text-xs flex items-center justify-center shrink-0">
-                    02
-                  </span>
-                  <div>
-                    <div className="text-xs font-bold text-[#F4F4F6]">
-                      2. Elige tu Barbero o Silla en el Mapa
-                    </div>
-                    <div className="text-[11px] text-[#A1A1AA]">
-                      Toca cualquier estación en el plano en tiempo real
+                  <div className="p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-center gap-3.5">
+                    <span className="w-9 h-9 rounded-xl bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular font-bold text-xs flex items-center justify-center shrink-0">
+                      02
+                    </span>
+                    <div>
+                      <div className="text-xs font-bold text-[#F4F4F6]">
+                        {t.hero.step2Title}
+                      </div>
+                      <div className="text-[11px] text-[#A1A1AA]">
+                        {t.hero.step2Desc}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="p-4 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-center gap-3.5">
-                  <span className="w-9 h-9 rounded-xl bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular font-bold text-xs flex items-center justify-center shrink-0">
-                    03
-                  </span>
-                  <div>
-                    <div className="text-xs font-bold text-[#F4F4F6]">
-                      3. Fecha, Hora y Confirmación
-                    </div>
-                    <div className="text-[11px] text-[#A1A1AA]">
-                      Confirmación inmediata con puntos VIP y WhatsApp
+                  <div className="p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-center gap-3.5">
+                    <span className="w-9 h-9 rounded-xl bg-[#D9A05B] text-[#0B0B0D] font-mono-tabular font-bold text-xs flex items-center justify-center shrink-0">
+                      03
+                    </span>
+                    <div>
+                      <div className="text-xs font-bold text-[#F4F4F6]">
+                        {t.hero.step3Title}
+                      </div>
+                      <div className="text-[11px] text-[#A1A1AA]">
+                        {t.hero.step3Desc}
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* MENÚ FLOTANTE LATERAL IZQUIERDO (DOCK + DRAWERS DESLIZABLES: FILA, MI FICHA Y BENEFICIOS VIP) */}
-            <FloatingLeftDock
-              brandName={BRAND_NAME}
-              chairs={chairs}
-              floorZones={floorZones}
-              services={services}
-              isStaffAuthenticated={
-                activeSession?.role === 'admin' ||
-                activeSession?.role === 'barber'
-              }
-              staffRole={activeSession?.role}
-              assignedChairId={activeSession?.assignedChairId}
-              onAwardLoyaltyPoints={(pts, desc, clientName) =>
-                handleAdjustLoyaltyPoints(
-                  pts,
-                  `${desc} · ${clientName}`,
-                  `WALKIN-${Math.floor(100 + Math.random() * 900)}`
-                )
-              }
-              clients={clientsDirectory}
-              authenticatedClientId={authenticatedClientId}
-              onAuthenticateClient={(clientId) => {
-                setAuthenticatedClientId(clientId);
-                const found = clientsDirectory.find((c) => c.id === clientId);
-                if (found) setLoyaltyPoints(found.pointsBalance);
-              }}
-              onLogoutClient={() => setAuthenticatedClientId(null)}
-              onRegisterNewClient={handleCreateClientRecord}
-              onUpdateClient={handleUpdateClientRecord}
-              appointments={appointments}
-              lastTryOnBooking={attachedTryOnBooking}
-              focusTriggerNonce={selectedClientFocusNonce}
-              onNavigateToStore={() => setActiveView('tienda')}
-            />
-
-            {/* EXPERIENCIA UNIFICADA: MAPA ARQUITECTÓNICO 2D FUTURISTA + FORMULARIO ÚNICO EN 3 PASOS */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* Columna Izquierda (7 Cols): Mapa Arquitectónico 2D Animado para Cliente */}
+            {/* EXPERIENCIA UNIFICADA: MAPA VISUAL DE ESTACIONES + FORMULARIO ÚNICO EN 3 PASOS */}
+            <section
+              id="live-2d-floor-map"
+              className="scroll-mt-44 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+            >
+              {/* Columna Izquierda (7 Cols): Mapa Visual de Estaciones */}
               <div className="lg:col-span-7 bg-[#14151D] border border-[#26262E] rounded-3xl p-5 sm:p-8 shadow-2xl space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#26262E]">
                   <div>
-                    <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
-                      PLANO ARQUITECTÓNICO 2D EN VIVO · SCRANTON, PA
-                    </span>
-                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6] mt-1">
-                      Mapa Visual de Estaciones
+                    <h2 className="font-display text-2xl sm:text-3xl font-bold uppercase tracking-wide text-[#F4F4F6]">
+                      {t.mapSection.title}
                     </h2>
-                    <p className="text-xs text-[#A1A1AA] mt-1">
-                      Toca cualquier estación HUD para elegir tu barbero. Si está en corte, pulsa la campana para recibir alerta al liberarse.
+                    <p className="text-xs sm:text-sm text-zinc-400 mt-1">
+                      {t.mapSection.subtitle}
                     </p>
                   </div>
 
@@ -2312,15 +2486,15 @@ export default function App() {
                   <div className="flex flex-wrap items-center gap-3 text-xs bg-[#090A0F] px-4 py-2.5 rounded-2xl border border-[#26262E] shrink-0">
                     <span className="flex items-center gap-1.5 text-[#22c55e] font-semibold">
                       <span className="w-2.5 h-2.5 rounded-full bg-[#22c55e]" />
-                      Libre
+                      {t.mapSection.statusFree}
                     </span>
                     <span className="flex items-center gap-1.5 text-[#f59e0b] font-semibold">
                       <span className="w-2.5 h-2.5 rounded-full bg-[#f59e0b]" />
-                      En Corte
+                      {t.mapSection.statusInCut}
                     </span>
                     <span className="flex items-center gap-1.5 text-[#ef4444] font-semibold">
                       <span className="w-2.5 h-2.5 rounded-full bg-[#ef4444]" />
-                      Descanso
+                      {t.mapSection.statusBreak}
                     </span>
                   </div>
                 </div>
@@ -2333,11 +2507,29 @@ export default function App() {
                   selectedChairId={bookingForm.chairId}
                   watchedChairIds={watchedChairIds}
                   pulsingChairStatus={pulsingChairStatus}
+                  appointmentsCountByChair={appointmentsCountByChair}
                   onSelectChair={(chairId) => {
+                    const clickedChair = chairs.find((c) => c.id === chairId);
+                    if (
+                      clickedChair &&
+                      clickedChair.status === 'fuera' &&
+                      !canBookChairOnBreak(chairId)
+                    ) {
+                      setBookingFeedback({
+                        type: 'error',
+                        message: `${clickedChair.barberName} está en su hora de descanso y no acepta reservas en este momento.`,
+                      });
+                      return;
+                    }
                     setBookingForm((prev) => ({ ...prev, chairId }));
                     setBookingFeedback(null);
                   }}
                   onToggleWatchChair={(chairId) => toggleWatchChairPush(chairId)}
+                  onMoveChair={handleMoveChair}
+                  onAddChairFromEditor={handleAddChairFromEditor}
+                  onDeleteChairFromEditor={handleDeleteChair}
+                  onCycleChairStatus={handleUpdateChairStatus}
+                  onResetFloorPlan={handleResetFloorPlan}
                 />
 
                 {/* Tarjeta Resumen del Barbero Seleccionado en el Mapa */}
@@ -2393,10 +2585,10 @@ export default function App() {
               <div className="lg:col-span-5 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
                 <div className="pb-5 border-b border-[#26262E]">
                   <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
-                    RESERVA DIRECTA · BENEFICIO NIVEL {vipTier.name.toUpperCase()}
+                    {t.bookingSection.kicker} · {vipTier.name.toUpperCase()}
                   </span>
                   <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F4F4F6] mt-1">
-                    Agenda tu Turno
+                    {t.bookingSection.title}
                   </h2>
                   <p className="text-xs text-[#A1A1AA] mt-1">
                     {vipTier.discountRate > 0 ? (
@@ -2506,13 +2698,27 @@ export default function App() {
                       }
                       className="w-full min-h-[48px] px-4 py-3 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
                     >
-                      {chairs.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          Silla #0{c.number} — {c.barberName} [
-                          {getStatusMeta(c.status).shortLabel}]
-                        </option>
-                      ))}
+                      {bookableChairsForStep2.map((c) => {
+                        const isBreakBookable =
+                          c.status === 'fuera' && canBookChairOnBreak(c.id);
+                        return (
+                          <option key={c.id} value={c.id}>
+                            Silla #0{c.number} — {c.barberName} [
+                            {isBreakBookable
+                              ? t.bookingSection.availableOnBreakTag
+                              : getStatusMeta(c.status).shortLabel}
+                            ]
+                          </option>
+                        );
+                      })}
                     </select>
+                    {selectedChairObj.status === 'fuera' &&
+                      canBookChairOnBreak(selectedChairObj.id) && (
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-[11px] font-semibold text-amber-300">
+                          <Clock className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                          <span>{t.bookingSection.availableOnBreakTag}</span>
+                        </div>
+                      )}
                   </div>
 
                   {/* PASO 3: Fecha, Hora y Tus Datos de Confirmación */}
@@ -2603,12 +2809,16 @@ export default function App() {
                         type="tel"
                         placeholder="Ej. 8095551234"
                         value={bookingForm.clientPhone}
-                        onChange={(e) =>
+                        onChange={(e) => {
                           setBookingForm({
                             ...bookingForm,
                             clientPhone: e.target.value,
-                          })
-                        }
+                          });
+                          if (bookingFeedback) setBookingFeedback(null);
+                        }}
+                        onBlur={(e) => {
+                          validateExistingClientPhoneAndRedirect(e.target.value);
+                        }}
                         className="w-full min-h-[48px] px-4 py-2.5 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
                       />
                     </div>
@@ -3071,6 +3281,7 @@ export default function App() {
                       compact={true}
                       activeBarberChairId={activeBarberChair.id}
                       pulsingChairStatus={pulsingChairStatus}
+                      appointmentsCountByChair={appointmentsCountByChair}
                       onCycleChairStatus={(chairId, nextStatus) => {
                         if (
                           chairId === activeBarberChair.id ||
@@ -3080,6 +3291,101 @@ export default function App() {
                         }
                       }}
                     />
+                  </div>
+
+                  {/* 1.B EDICIÓN DE DATOS DE ESTACIÓN Y ESPECIALIDAD (SINCRONIZADO CON MAPA 2D) */}
+                  <div className="pt-4 mt-4 border-t border-[#26262E] space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-mono-tabular uppercase tracking-wider text-[#D9A05B] font-bold">
+                          PERFIL DE ESTACIÓN · SINCRONIZACIÓN DIRECTA CON MAPA 2D
+                        </span>
+                        <h3 className="font-display text-xl font-bold text-[#F4F4F6]">
+                          Editar Nombre, Especialidad y Horario de Silla #0
+                          {activeBarberChair.number}
+                        </h3>
+                      </div>
+                      <SaveButton
+                        label={t.saveSystem.saveChanges}
+                        isDirty={isBarberStationDirty}
+                        toastMessage={t.saveSystem.toastBarberSaved}
+                        onSave={handleSaveBarberStationProfile}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#A1A1AA] mb-1">
+                          Nombre del Barbero
+                        </label>
+                        <input
+                          type="text"
+                          value={barberStationForm.barberName}
+                          onChange={(e) => {
+                            setBarberStationForm((prev) => ({
+                              ...prev,
+                              barberName: e.target.value,
+                            }));
+                            setIsBarberStationDirty(true);
+                          }}
+                          className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#A1A1AA] mb-1">
+                          Apodo en Mapa 2D
+                        </label>
+                        <input
+                          type="text"
+                          value={barberStationForm.nickname}
+                          onChange={(e) => {
+                            setBarberStationForm((prev) => ({
+                              ...prev,
+                              nickname: e.target.value,
+                            }));
+                            setIsBarberStationDirty(true);
+                          }}
+                          className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#A1A1AA] mb-1">
+                          Especialidad Técnica
+                        </label>
+                        <input
+                          type="text"
+                          value={barberStationForm.specialty}
+                          onChange={(e) => {
+                            setBarberStationForm((prev) => ({
+                              ...prev,
+                              specialty: e.target.value,
+                            }));
+                            setIsBarberStationDirty(true);
+                          }}
+                          className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#A1A1AA] mb-1">
+                          Horario de Estación
+                        </label>
+                        <input
+                          type="text"
+                          value={barberStationForm.shiftHours}
+                          onChange={(e) => {
+                            setBarberStationForm((prev) => ({
+                              ...prev,
+                              shiftHours: e.target.value,
+                            }));
+                            setIsBarberStationDirty(true);
+                          }}
+                          className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
               </section>
@@ -3584,6 +3890,7 @@ export default function App() {
                             password: '',
                             role: 'barber',
                             assignedChairId: chairs[0]?.id || 'chair-1',
+                            allowBookingOnBreak: false,
                           });
                         }}
                         className="text-xs text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
@@ -3679,27 +3986,64 @@ export default function App() {
                       </div>
 
                       {userForm.role === 'barber' && (
-                        <div>
-                          <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
-                            Silla Asignada
-                          </label>
-                          <select
-                            value={userForm.assignedChairId}
-                            onChange={(e) =>
-                              setUserForm({
-                                ...userForm,
-                                assignedChairId: e.target.value,
-                              })
-                            }
-                            className="w-full min-h-[46px] px-3.5 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
-                          >
-                            {chairs.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                Silla #0{c.number} ({c.nickname})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        <>
+                          <div>
+                            <label className="block text-xs font-semibold text-[#F4F4F6] mb-1.5">
+                              Silla Asignada
+                            </label>
+                            <select
+                              value={userForm.assignedChairId}
+                              onChange={(e) =>
+                                setUserForm({
+                                  ...userForm,
+                                  assignedChairId: e.target.value,
+                                })
+                              }
+                              className="w-full min-h-[46px] px-3.5 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                            >
+                              {chairs.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  Silla #0{c.number} ({c.nickname})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="sm:col-span-2 p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E] flex items-center justify-between gap-3">
+                            <div>
+                              <div className="text-xs font-bold text-[#F4F4F6]">
+                                {t.bookingSection.allowBookingOnBreakLabel}
+                              </div>
+                              <div className="text-[11px] text-[#A1A1AA] mt-0.5">
+                                Si está activo, su silla seguirá disponible en el Paso 2 de Agenda tu Turno aunque esté en Descanso.
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={userForm.allowBookingOnBreak}
+                              onClick={() =>
+                                setUserForm((prev) => ({
+                                  ...prev,
+                                  allowBookingOnBreak: !prev.allowBookingOnBreak,
+                                }))
+                              }
+                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                                userForm.allowBookingOnBreak
+                                  ? 'bg-[#D9A05B]'
+                                  : 'bg-zinc-700'
+                              }`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-[#0B0B0D] shadow ring-0 transition duration-200 ease-in-out ${
+                                  userForm.allowBookingOnBreak
+                                    ? 'translate-x-5'
+                                    : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        </>
                       )}
                     </div>
 
@@ -3809,6 +4153,35 @@ export default function App() {
                                     Silla #0{assignedChair.number}
                                   </div>
                                 )}
+                                {u.role === 'barber' && (
+                                  <div className="mt-2 pt-2 border-t border-[#26262E]/70 flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={Boolean(u.allowBookingOnBreak)}
+                                      onClick={() =>
+                                        handleToggleUserAllowBookingOnBreak(u)
+                                      }
+                                      title={t.bookingSection.allowBookingOnBreakLabel}
+                                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                                        u.allowBookingOnBreak
+                                          ? 'bg-[#D9A05B]'
+                                          : 'bg-zinc-700'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-[#0B0B0D] shadow ring-0 transition duration-200 ease-in-out ${
+                                          u.allowBookingOnBreak
+                                            ? 'translate-x-4'
+                                            : 'translate-x-0'
+                                        }`}
+                                      />
+                                    </button>
+                                    <span className="text-[10px] text-zinc-300 leading-tight">
+                                      {t.bookingSection.allowBookingOnBreakLabel}
+                                    </span>
+                                  </div>
+                                )}
                                 {u.role === 'tv_display' && (
                                   <div className="text-[11px] text-[#22C55E]/90 mt-1">
                                     Modo Sala de Espera (Solo TV)
@@ -3900,10 +4273,14 @@ export default function App() {
                     zones={floorZones}
                     mode="admin"
                     pulsingChairStatus={pulsingChairStatus}
+                    appointmentsCountByChair={appointmentsCountByChair}
                     onMoveChair={handleMoveChair}
                     onMoveZone={handleMoveFloorZone}
                     onDeleteZone={handleDeleteFloorZone}
+                    onAddChairFromEditor={handleAddChairFromEditor}
+                    onDeleteChairFromEditor={handleDeleteChair}
                     onCycleChairStatus={handleUpdateChairStatus}
+                    onResetFloorPlan={handleResetFloorPlan}
                   />
 
                   {/* Lista compacta de estaciones con opción de eliminar */}
@@ -4051,13 +4428,28 @@ export default function App() {
               <div className="space-y-8">
                 {/* Configuración de Días Laborables y Horarios de Apertura/Cierre */}
                 <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
-                  <div className="pb-4 border-b border-[#26262E]">
-                    <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
-                      JORNADA OPERATIVA SEMANAL
-                    </span>
-                    <h2 className="font-display text-2xl font-bold text-[#F4F4F6] mt-1">
-                      Días Laborables y Horarios de Apertura / Cierre
-                    </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#26262E]">
+                    <div>
+                      <span className="text-xs font-mono-tabular uppercase tracking-widest text-[#D9A05B] font-semibold">
+                        JORNADA OPERATIVA SEMANAL
+                      </span>
+                      <h2 className="font-display text-2xl font-bold text-[#F4F4F6] mt-1">
+                        Días Laborables y Horarios de Apertura / Cierre
+                      </h2>
+                    </div>
+
+                    <SaveButton
+                      label={t.saveSystem.saveSchedule}
+                      toastMessage={t.saveSystem.toastScheduleSaved}
+                      onSave={() => {
+                        try {
+                          localStorage.setItem(
+                            SCHEDULE_CONFIG_STORAGE_KEY,
+                            JSON.stringify(workSchedule)
+                          );
+                        } catch {}
+                      }}
+                    />
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
@@ -4229,14 +4621,17 @@ export default function App() {
                           className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6]"
                         />
                       </div>
-                      <button
+                      <SaveButton
                         type="submit"
-                        className="w-full min-h-[48px] py-3 px-4 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] cursor-pointer"
-                      >
-                        {editingServiceId
-                          ? 'Guardar Cambios'
-                          : '+ Guardar en Catálogo'}
-                      </button>
+                        fullWidth
+                        label={
+                          editingServiceId
+                            ? t.saveSystem.saveChanges
+                            : t.saveSystem.saveService
+                        }
+                        externalSavedTrigger={serviceSaveTrigger}
+                        toastMessage={t.saveSystem.toastServiceSaved}
+                      />
                     </form>
                   </div>
 
