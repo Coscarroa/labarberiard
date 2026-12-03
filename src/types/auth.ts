@@ -15,6 +15,10 @@ export interface StaffUser {
   assignedChairId?: string;
   /** Permitir reservas en Agenda tu Turno aunque el barbero esté en estado 'fuera' (Descanso) */
   allowBookingOnBreak?: boolean;
+  /** Cuentas de pago directo y propina 100% al barbero (Modelo 1099) */
+  zelleHandle?: string;
+  cashAppTag?: string;
+  venmoHandle?: string;
   active: boolean;
   createdAt: string;
 }

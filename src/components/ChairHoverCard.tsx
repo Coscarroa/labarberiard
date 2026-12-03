@@ -9,7 +9,7 @@
  *   citas programadas hoy y acción directa "Reservar esta silla".
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   BellRing,
   CalendarCheck,
@@ -18,9 +18,12 @@ import {
   MapPin,
   Sparkles,
   Star,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { FloorElement } from '../types/floorplan';
+import { useLanguage } from '../context/LanguageContext';
+import { QuickPayTipModal } from './QuickPayTipModal';
 
 export interface ChairHoverCardProps {
   chairElement: FloorElement;
@@ -53,6 +56,8 @@ export const ChairHoverCard: React.FC<ChairHoverCardProps> = ({
   onMouseEnterCard,
   onMouseLeaveCard,
 }) => {
+  const { t } = useLanguage();
+  const [isQuickPayOpen, setIsQuickPayOpen] = useState(false);
   const barber = chairElement.barber;
   if (!barber) return null;
 
@@ -244,6 +249,23 @@ export const ChairHoverCard: React.FC<ChairHoverCardProps> = ({
           </button>
         )}
       </div>
+
+      {/* 5. Botón Pago Rápido / Propina Directa (Zelle, CashApp, Venmo) */}
+      <button
+        type="button"
+        onClick={() => setIsQuickPayOpen(true)}
+        className="mt-2 w-full min-h-[34px] px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+      >
+        <Wallet className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+        <span className="truncate">{t.quickPayTip.triggerBtn}</span>
+      </button>
+
+      <QuickPayTipModal
+        isOpen={isQuickPayOpen}
+        onClose={() => setIsQuickPayOpen(false)}
+        initialChairId={chairId}
+        initialBarberName={barberName}
+      />
     </div>
   );
 };

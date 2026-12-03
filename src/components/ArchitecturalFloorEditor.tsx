@@ -20,6 +20,7 @@ import {
   Check,
   Copy,
   Edit3,
+  ExternalLink,
   Eye,
   Grid,
   Layers,
@@ -32,6 +33,8 @@ import {
   Sliders,
   Sparkles,
   Trash2,
+  Tv,
+  X,
 } from 'lucide-react';
 import {
   ARCHITECTURAL_FLOORPLAN_STORAGE_KEY,
@@ -55,6 +58,11 @@ import {
   triggerSaveToast,
 } from './ui/SaveButton';
 import { CloseButton } from './ui/CloseButton';
+import {
+  useAdTracker,
+  useLiveTvSponsorAd,
+  isSafeExternalOrAnchorUrl,
+} from './SponsoredMonetizationModule';
 
 export interface ArchitecturalFloorEditorProps {
   chairs: FloorChairItem[];
@@ -95,7 +103,15 @@ export function loadArchitecturalElements(): FloorElement[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        return parsed.map((el: FloorElement) =>
+          el.type === 'tv' && el.heightPercent < 9
+            ? {
+                ...el,
+                widthPercent: Math.max(el.widthPercent, 18),
+                heightPercent: Math.max(el.heightPercent, 10.5),
+              }
+            : el
+        );
       }
     }
   } catch {}
@@ -176,6 +192,37 @@ export const ArchitecturalFloorEditor: React.FC<ArchitecturalFloorEditorProps> =
 
   // Silla activa en Hover / Tap para mostrar ChairHoverCard en vista pública
   const [hoveredChairId, setHoveredChairId] = useState<string | null>(null);
+
+  // Pantalla TV activa en Hover / Tap para mostrar Tarjeta Ampliada del Anuncio en vista pública
+  const [hoveredTvElementId, setHoveredTvElementId] = useState<string | null>(
+    null
+  );
+  const tvHoverCloseTimeoutRef = useRef<number | null>(null);
+  const trackedTvImpressionRefs = useRef<Set<string>>(new Set());
+  const { activeAd } = useLiveTvSponsorAd();
+  const { trackImpression, trackClick } = useAdTracker();
+
+  const openTvAdPopup = (tvElementId: string) => {
+    if (tvHoverCloseTimeoutRef.current) {
+      window.clearTimeout(tvHoverCloseTimeoutRef.current);
+      tvHoverCloseTimeoutRef.current = null;
+    }
+    setHoveredChairId(null);
+    setHoveredTvElementId(tvElementId);
+    if (activeAd && !trackedTvImpressionRefs.current.has(activeAd.id)) {
+      trackedTvImpressionRefs.current.add(activeAd.id);
+      trackImpression(activeAd.id);
+    }
+  };
+
+  const scheduleCloseTvAdPopup = () => {
+    if (tvHoverCloseTimeoutRef.current) {
+      window.clearTimeout(tvHoverCloseTimeoutRef.current);
+    }
+    tvHoverCloseTimeoutRef.current = window.setTimeout(() => {
+      setHoveredTvElementId(null);
+    }, 260);
+  };
 
   // Estado de interacción Pointer (Drag o Resize)
   const [interactionState, setInteractionState] = useState<{
@@ -1204,7 +1251,10 @@ export const ArchitecturalFloorEditor: React.FC<ArchitecturalFloorEditorProps> =
         onDrop={handleDropCatalogItemOnCanvas}
         onClick={() => {
           if (isEditing) setSelectedElementId(null);
-          else setHoveredChairId(null);
+          else {
+            setHoveredChairId(null);
+            setHoveredTvElementId(null);
+          }
         }}
         className={`barber-floor-canvas relative rounded-2xl bg-[#0A0B0E] bg-[radial-gradient(#27272a_1px,transparent_1px)] [background-size:20px_20px] border transition-colors select-none overflow-hidden ${
           isEditing
@@ -1364,6 +1414,7 @@ export const ArchitecturalFloorEditor: React.FC<ArchitecturalFloorEditorProps> =
            =================================================================== */}
         {mergedElements.map((element) => {
           const isChair = element.type === 'chair';
+          const isTv = element.type === 'tv';
           const isSelectedInEditor =
             isEditing && selectedElementId === element.id;
           const isActivelyInteracting =
@@ -1376,17 +1427,17 @@ export const ArchitecturalFloorEditor: React.FC<ArchitecturalFloorEditorProps> =
           const isWatched = isChair && watchedChairIds.includes(element.id);
           const pulseInfo = isChair ? pulsingChairStatus[element.id] : undefined;
 
-          // Z-Index Inteligente: Muebles base z-10, Sillas z-20, Elemento activo en edición z-30
+          // Z-Index Inteligente: Muebles base z-10, Sillas y Pantalla TV interactiva z-20, Elemento activo en edición z-30
           const zIndexClass = isSelectedInEditor
             ? 'z-30'
-            : isChair
+            : isChair || isTv
             ? 'z-20'
             : 'z-10';
 
-          // En modo público de clientes, los muebles decorativos son estáticos (no estorban)
+          // En modo público de clientes, las sillas y la Pantalla TV publicitaria son interactivas
           const pointerBehaviorClass = isEditing
             ? 'cursor-grab active:cursor-grabbing pointer-events-auto'
-            : isChair
+            : isChair || isTv
             ? mode === 'tv'
               ? 'pointer-events-none'
               : 'cursor-pointer pointer-events-auto'
@@ -1396,6 +1447,10 @@ export const ArchitecturalFloorEditor: React.FC<ArchitecturalFloorEditorProps> =
             e.stopPropagation();
             if (isEditing) {
               setSelectedElementId(element.id);
+              return;
+            }
+            if (isTv && mode !== 'tv') {
+              openTvAdPopup(element.id);
               return;
             }
             if (!isChair) return;
@@ -1424,12 +1479,17 @@ export const ArchitecturalFloorEditor: React.FC<ArchitecturalFloorEditorProps> =
               onClick={handleElementClick}
               onMouseEnter={() => {
                 if (isChair && !isEditing && mode === 'client') {
+                  setHoveredTvElementId(null);
                   openHoverCard(element.id);
+                } else if (isTv && !isEditing && mode !== 'tv') {
+                  openTvAdPopup(element.id);
                 }
               }}
               onMouseLeave={() => {
                 if (isChair && !isEditing && mode === 'client') {
                   scheduleCloseHoverCard();
+                } else if (isTv && !isEditing && mode !== 'tv') {
+                  scheduleCloseTvAdPopup();
                 }
               }}
               style={{
@@ -1587,6 +1647,101 @@ export const ArchitecturalFloorEditor: React.FC<ArchitecturalFloorEditorProps> =
               onMouseLeaveCard={scheduleCloseHoverCard}
             />
           )}
+
+        {/* ===================================================================
+            TARJETA AMPLIADA DEL ANUNCIO DE PANTALLA TV (HOVER / TOQUE + MONETIZACIÓN)
+           =================================================================== */}
+        {!isEditing && hoveredTvElementId && activeAd && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onMouseEnter={() => {
+              if (tvHoverCloseTimeoutRef.current) {
+                window.clearTimeout(tvHoverCloseTimeoutRef.current);
+                tvHoverCloseTimeoutRef.current = null;
+              }
+            }}
+            onMouseLeave={scheduleCloseTvAdPopup}
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[92%] max-w-[340px] rounded-2xl bg-zinc-950/95 backdrop-blur-md border-2 border-indigo-500/80 shadow-[0_18px_50px_rgba(0,0,0,0.9),0_0_25px_rgba(99,102,241,0.45)] overflow-hidden animate-fadeIn"
+          >
+            {/* Imagen nítida del patrocinador */}
+            <div className="relative h-40 w-full bg-zinc-900 overflow-hidden border-b border-indigo-500/30">
+              {activeAd.imageUrl ? (
+                <img
+                  src={activeAd.imageUrl}
+                  alt={activeAd.sponsorName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-br from-indigo-950 via-zinc-950 to-amber-950/60" />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/20 to-transparent" />
+
+              <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-950/85 backdrop-blur-md border border-indigo-400/50 text-[10px] font-mono-tabular font-bold text-indigo-300">
+                  <Tv className="w-3 h-3 text-indigo-400" />
+                  <span>{t.tvSponsorSystem.tvPopupBadge}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setHoveredTvElementId(null)}
+                  aria-label={t.tvSponsorSystem.tvPopupCloseBtn}
+                  className="w-7 h-7 rounded-lg bg-zinc-950/85 border border-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Detalles completos del patrocinador y botón de acción con tracking */}
+            <div className="p-4 space-y-3">
+              <div className="space-y-1">
+                <div className="text-xs font-mono-tabular uppercase tracking-wider font-extrabold text-amber-400">
+                  {activeAd.sponsorName}
+                </div>
+                <h4 className="font-display text-lg font-bold text-white leading-snug">
+                  {activeAd.headline}
+                </h4>
+                <p className="text-xs text-zinc-300 leading-relaxed">
+                  {activeAd.shortDescription || activeAd.offerText}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                {isSafeExternalOrAnchorUrl(activeAd.targetUrl) &&
+                activeAd.targetUrl.startsWith('http') ? (
+                  <a
+                    href={activeAd.targetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      trackClick(activeAd.id);
+                      setHoveredTvElementId(null);
+                    }}
+                    className="flex-1 min-h-[40px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-lg"
+                  >
+                    <span>
+                      {activeAd.ctaLabel || t.tvSponsorSystem.tvPopupRedeemBtn}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      trackClick(activeAd.id);
+                      setHoveredTvElementId(null);
+                    }}
+                    className="flex-1 min-h-[40px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-lg"
+                  >
+                    <span>
+                      {activeAd.ctaLabel || t.tvSponsorSystem.tvPopupRedeemBtn}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

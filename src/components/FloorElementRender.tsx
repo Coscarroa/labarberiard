@@ -13,6 +13,8 @@
 import React from 'react';
 import { BellRing } from 'lucide-react';
 import type { FloorChairStatus, FloorElement } from '../types/floorplan';
+import { useLiveTvSponsorAd } from './SponsoredMonetizationModule';
+import { useLanguage } from '../context/LanguageContext';
 
 export interface FloorElementRenderProps {
   element: FloorElement;
@@ -71,6 +73,8 @@ export const FloorElementRender: React.FC<FloorElementRenderProps> = ({
   onToggleWatchChair,
 }) => {
   const { type, label, rotation, barber } = element;
+  const { t } = useLanguage();
+  const { activeAd } = useLiveTvSponsorAd();
 
   // ===========================================================================
   // 1. SILLA DE BARBERO CLÁSICA (INTERACTIVA CON ESTADO EN VIVO)
@@ -661,55 +665,64 @@ export const FloorElementRender: React.FC<FloorElementRenderProps> = ({
   }
 
   // ===========================================================================
-  // 7. PANTALLA TV / ZONA GAMING
+  // 7. PANTALLA TV PUBLICITARIA EN VIVO (PROYECTA PATROCINADOR ACTIVO EN EL MAPA 2D)
   // ===========================================================================
   if (type === 'tv') {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center select-none">
+      <div className="w-full h-full min-w-[124px] min-h-[54px] flex items-center justify-center select-none group">
         <div
           style={{ transform: `rotate(${rotation}deg)` }}
-          className="w-full h-full flex items-center justify-center"
+          className="relative w-full h-full rounded-xl bg-zinc-950 border-2 border-indigo-500/60 shadow-[0_0_15px_rgba(99,102,241,0.35)] group-hover:border-amber-400/80 group-hover:shadow-[0_0_22px_rgba(217,160,91,0.45)] overflow-hidden transition-all flex flex-col justify-between"
         >
-          <svg
-            viewBox="0 0 150 48"
-            preserveAspectRatio="none"
-            className="w-full h-full overflow-visible"
-            aria-hidden="true"
-          >
-            {/* Resplandor de pantalla */}
-            <ellipse
-              cx="75"
-              cy="24"
-              rx="68"
-              ry="20"
-              fill="rgba(34,211,238,0.16)"
-            />
-            {/* Panel Smart TV */}
-            <rect
-              x="10"
-              y="14"
-              width="130"
-              height="14"
-              rx="4"
-              fill="#090A0F"
-              stroke="#22D3EE"
-              strokeWidth="2"
-            />
-            {/* Línea luminosa de pantalla */}
-            <line
-              x1="20"
-              y1="21"
-              x2="130"
-              y2="21"
-              stroke="#D9A05B"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            />
-          </svg>
+          {activeAd ? (
+            <>
+              {activeAd.imageUrl ? (
+                <img
+                  src={activeAd.imageUrl}
+                  alt={activeAd.sponsorName}
+                  className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-500"
+                />
+              ) : (
+                <div className="absolute inset-0 bg-gradient-to-br from-indigo-950 via-zinc-950 to-amber-950/60" />
+              )}
+
+              {/* Gradiente oscuro de contraste */}
+              <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/55 to-zinc-950/20" />
+
+              {/* Indicador superior derecho LIVE TV */}
+              <div className="relative z-10 flex items-center justify-between px-1.5 pt-1">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-950/80 border border-indigo-400/50 text-[7.5px] font-mono-tabular font-bold text-indigo-300 leading-none">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                  <span>TV</span>
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-amber-400/90 text-zinc-950 text-[7px] font-mono-tabular font-extrabold uppercase leading-none">
+                  AD
+                </span>
+              </div>
+
+              {/* Franja inferior semitransparente con nombre y breve descripción */}
+              <div className="relative z-10 w-full bg-zinc-950/85 backdrop-blur-[2px] border-t border-indigo-500/30 px-2 py-1 text-left">
+                <div className="text-[9px] font-mono-tabular font-extrabold text-amber-400 truncate leading-tight">
+                  {activeAd.sponsorName}
+                </div>
+                <div className="text-[8px] text-zinc-200 truncate leading-tight">
+                  {activeAd.shortDescription ||
+                    activeAd.headline ||
+                    activeAd.offerText}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center px-2 py-1 text-center bg-gradient-to-r from-zinc-950 via-indigo-950/40 to-zinc-950">
+              <span className="text-[9px] font-mono-tabular font-extrabold text-indigo-300 tracking-wider truncate max-w-full">
+                {t.tvSponsorSystem.defaultTvScreenText}
+              </span>
+              <span className="text-[7.5px] font-mono-tabular text-zinc-400 truncate max-w-full">
+                {label}
+              </span>
+            </div>
+          )}
         </div>
-        <span className="text-[8.5px] font-mono-tabular uppercase tracking-wider text-cyan-300 bg-[#090A0F]/90 px-1.5 py-0.2 rounded border border-cyan-500/30 truncate max-w-full">
-          {label}
-        </span>
       </div>
     );
   }

@@ -67,6 +67,14 @@ import {
   triggerSaveToast,
 } from './ui/SaveButton';
 import { useLanguage } from '../context/LanguageContext';
+import { JukeboxDrawer } from './JukeboxDrawer';
+import { QuickPayTipModal } from './QuickPayTipModal';
+import { MembershipsModal } from './MembershipsModal';
+import {
+  ClientQuinielaCard,
+  WatchPartyManagerModal,
+} from './WatchPartyManager';
+import { WATCH_PARTY_VIP_POINTS_EVENT } from './WatchPartyTvWidget';
 
 export interface HairProfileChairRef {
   id: string;
@@ -261,6 +269,12 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
   const [isProfileDirty, setIsProfileDirty] = useState<boolean>(false);
   const [profileSavedTrigger, setProfileSavedTrigger] = useState<number>(0);
   const [unsavedClosePromptOpen, setUnsavedClosePromptOpen] =
+    useState<boolean>(false);
+  const [isJukeboxOpen, setIsJukeboxOpen] = useState<boolean>(false);
+  const [isQuickPayModalOpen, setIsQuickPayModalOpen] = useState<boolean>(false);
+  const [isMembershipsModalOpen, setIsMembershipsModalOpen] =
+    useState<boolean>(false);
+  const [isWatchPartyAdminOpen, setIsWatchPartyAdminOpen] =
     useState<boolean>(false);
   const initialClientSnapshotRef = useRef<ClientTechnicalHairSpec | null>(null);
 
@@ -833,6 +847,29 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
             <p className="text-xs sm:text-sm text-[#A1A1AA] max-w-lg mx-auto">
               Para proteger tu privacidad, tu ficha técnica, historial de cortes y billetera de puntos solo son visibles tras verificar tu número de WhatsApp.
             </p>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsMembershipsModalOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-amber-400 text-zinc-950 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-md transition-all"
+              >
+                <span>{t.memberships.triggerBtn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsJukeboxOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all"
+              >
+                <span>{t.jukebox.triggerBtn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsQuickPayModalOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all"
+              >
+                <span>{t.quickPayTip.triggerBtn}</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1171,6 +1208,29 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
           </form>
         )}
       </section>
+      <div className="max-w-2xl mx-auto mt-6">
+        <ClientQuinielaCard
+          onOpenAdminManager={() => setIsWatchPartyAdminOpen(true)}
+        />
+      </div>
+      <JukeboxDrawer
+        isOpen={isJukeboxOpen}
+        onClose={() => setIsJukeboxOpen(false)}
+      />
+      <QuickPayTipModal
+        isOpen={isQuickPayModalOpen}
+        onClose={() => setIsQuickPayModalOpen(false)}
+        initialChairId={selectedTipChairId}
+        chairsList={chairs}
+      />
+      <MembershipsModal
+        isOpen={isMembershipsModalOpen}
+        onClose={() => setIsMembershipsModalOpen(false)}
+      />
+      <WatchPartyManagerModal
+        isOpen={isWatchPartyAdminOpen}
+        onClose={() => setIsWatchPartyAdminOpen(false)}
+      />
       </>
     );
   }
@@ -1203,6 +1263,27 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-center shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsMembershipsModalOpen(true)}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-amber-400 text-zinc-950 text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-md transition-all shrink-0"
+          >
+            <span>{t.memberships.triggerBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsJukeboxOpen(true)}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
+          >
+            <span>{t.jukebox.triggerBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsQuickPayModalOpen(true)}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
+          >
+            <span>{t.quickPayTip.triggerBtn}</span>
+          </button>
           <button
             type="button"
             onClick={onLogoutClient}
@@ -1245,6 +1326,11 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
           triggerSaveToast(t.saveSystem.toastProfileSaved);
           onClose?.();
         }}
+      />
+
+      {/* Tarjeta Interactiva Watch Party & Quiniela Deportiva del Día conectada a Puntos VIP */}
+      <ClientQuinielaCard
+        onOpenAdminManager={() => setIsWatchPartyAdminOpen(true)}
       />
 
       {/* =====================================================================
@@ -1896,6 +1982,33 @@ export const ClientHairProfile: React.FC<ClientHairProfileProps> = ({
           </div>
         </section>
       </div>
+
+      <JukeboxDrawer
+        isOpen={isJukeboxOpen}
+        onClose={() => setIsJukeboxOpen(false)}
+        defaultClientName={authenticatedClient.clientName}
+      />
+      <QuickPayTipModal
+        isOpen={isQuickPayModalOpen}
+        onClose={() => setIsQuickPayModalOpen(false)}
+        initialChairId={selectedTipChairId}
+        chairsList={chairs}
+      />
+      <MembershipsModal
+        isOpen={isMembershipsModalOpen}
+        onClose={() => setIsMembershipsModalOpen(false)}
+        clientName={authenticatedClient.clientName}
+      />
+      <WatchPartyManagerModal
+        isOpen={isWatchPartyAdminOpen}
+        onClose={() => setIsWatchPartyAdminOpen(false)}
+        onAwardVipPoints={(pts) => {
+          onUpdateClient({
+            ...authenticatedClient,
+            pointsBalance: authenticatedClient.pointsBalance + pts,
+          });
+        }}
+      />
     </div>
   );
 };

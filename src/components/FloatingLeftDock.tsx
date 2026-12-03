@@ -38,6 +38,8 @@ import {
 import type { FloorZoneLabel } from './FuturisticFloorPlan';
 import { CloseButton } from './ui/CloseButton';
 import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useLanguage } from '../context/LanguageContext';
+import { MembershipsModal } from './MembershipsModal';
 
 export type FloatingDrawerTab = 'fila' | 'ficha' | 'beneficios' | null;
 
@@ -242,8 +244,10 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
   activeDrawer: controlledDrawer,
   onActiveDrawerChange,
 }) => {
+  const { t } = useLanguage();
   const [internalDrawer, setInternalDrawer] =
     useState<FloatingDrawerTab>(null);
+  const [isMembershipsOpen, setIsMembershipsOpen] = useState(false);
 
   const activeDrawer =
     controlledDrawer !== undefined ? controlledDrawer : internalDrawer;
@@ -473,14 +477,23 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
                     Cada beneficio registra impresiones y clics verificados en tiempo real.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveDrawer('ficha')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#D9A05B] text-[#090A0F] text-xs font-bold flex items-center gap-2 shrink-0 cursor-pointer hover:bg-[#E5B26F] transition-colors"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Ver Mi QR VIP</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsMembershipsOpen(true)}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-amber-500 text-zinc-950 text-xs font-black flex items-center gap-2 shrink-0 cursor-pointer shadow-lg hover:brightness-110 transition-all"
+                  >
+                    <span>{t.memberships.triggerBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveDrawer('ficha')}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#D9A05B] text-[#090A0F] text-xs font-bold flex items-center gap-2 shrink-0 cursor-pointer hover:bg-[#E5B26F] transition-colors"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Ver Mi QR VIP</span>
+                  </button>
+                </div>
               </div>
 
               <SponsoredShowcaseStrip
@@ -492,6 +505,15 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
             </div>
           )}
         </div>
+        <MembershipsModal
+          isOpen={isMembershipsOpen}
+          onClose={() => setIsMembershipsOpen(false)}
+          isAdminOrBarber={
+            isStaffAuthenticated &&
+            (staffRole === 'admin' || staffRole === 'barber')
+          }
+          onGoToBooking={() => setActiveDrawer(null)}
+        />
 
         {/* Pie Fijo del Drawer: Botón "Volver al Mapa" + Botón "Cerrar" */}
         <div className="px-5 sm:px-7 py-3.5 bg-[#12131A]/95 backdrop-blur-xl border-t border-[#26262E] flex items-center justify-between gap-3 shrink-0">

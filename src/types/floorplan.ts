@@ -146,11 +146,11 @@ export const FLOOR_CATALOG_ITEMS: FloorCatalogItem[] = [
   {
     type: 'tv',
     category: 'furniture',
-    name: 'Pantalla TV / Zona Gaming',
+    name: 'Pantalla TV / Publicidad en Vivo',
     shortLabel: 'Pantalla TV',
-    description: 'Panel Smart TV 4K para turnos en vivo y entretenimiento.',
-    defaultWidthPercent: 14,
-    defaultHeightPercent: 5,
+    description: 'Panel Smart TV 4K para turnos en vivo y publicidad patrocinada.',
+    defaultWidthPercent: 18,
+    defaultHeightPercent: 10.5,
     defaultRotation: 0,
     badgeEmoji: '📺',
   },
@@ -382,15 +382,15 @@ export const DEFAULT_DOMINICAN_FLOORPLAN_ELEMENTS: FloorElement[] = [
     rotation: 0,
   },
 
-  // Pantalla TV / Zona Gaming
+  // Pantalla TV / Publicidad en Vivo
   {
     id: 'el-tv-1',
     type: 'tv',
-    label: 'Pantalla Turnos & Gaming',
+    label: 'Pantalla TV Publicidad & Turnos',
     xPercent: 53,
     yPercent: 74,
-    widthPercent: 15,
-    heightPercent: 5,
+    widthPercent: 18,
+    heightPercent: 10.5,
     rotation: 0,
   },
 

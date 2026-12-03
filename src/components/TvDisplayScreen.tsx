@@ -34,6 +34,12 @@ import {
   TV_CONFIG_SYNC_EVENT,
   loadActiveTvConfig,
 } from '../types/tvConfig';
+import {
+  useLiveTvSponsorAd,
+  type SponsorAd,
+} from './SponsoredMonetizationModule';
+import { NowPlayingTvWidget } from './NowPlayingTvWidget';
+import { WatchPartyTvWidget } from './WatchPartyTvWidget';
 
 export const WALKIN_QUEUE_SYNC_EVENT = 'rd-walkin-queue-updated';
 
@@ -126,6 +132,39 @@ export const TvDisplayScreen: React.FC<TvDisplayScreenProps> = ({
     loadActiveTvConfig()
   );
   const [clockLabel, setClockLabel] = useState('03:20 PM');
+
+  // Publicidad patrocinada sincronizada en vivo con transición de desvanecimiento (fade) de 500ms
+  const { activeAd, broadcastConfig } = useLiveTvSponsorAd();
+  const [displayedSponsorAd, setDisplayedSponsorAd] =
+    useState<SponsorAd | null>(activeAd);
+  const [isSponsorAdFading, setIsSponsorAdFading] = useState(false);
+
+  useEffect(() => {
+    if (!activeAd) {
+      setDisplayedSponsorAd(null);
+      setIsSponsorAdFading(false);
+      return;
+    }
+
+    if (!displayedSponsorAd) {
+      setDisplayedSponsorAd(activeAd);
+      setIsSponsorAdFading(false);
+      return;
+    }
+
+    if (activeAd.id === displayedSponsorAd.id) {
+      setDisplayedSponsorAd(activeAd);
+      return;
+    }
+
+    setIsSponsorAdFading(true);
+    const fadeTimer = window.setTimeout(() => {
+      setDisplayedSponsorAd(activeAd);
+      setIsSponsorAdFading(false);
+    }, 250);
+
+    return () => window.clearTimeout(fadeTimer);
+  }, [activeAd, displayedSponsorAd]);
 
   // Guard RBAC estricto: solo 'admin' o 'tv_display' pueden renderizar esta vista
   const isAuthorized = userRole === 'admin' || userRole === 'tv_display';
@@ -233,6 +272,7 @@ export const TvDisplayScreen: React.FC<TvDisplayScreenProps> = ({
   const headerVisible = tvConfig.widgets.some(
     (w) => w.id === 'header_clock' && w.visible
   );
+  const currentSponsorAd = displayedSponsorAd || activeAd;
 
   // Renderizado modular de cada uno de los 6 widgets configurables
   const renderWidgetContent = (widget: TvWidgetConfig) => {
@@ -253,6 +293,31 @@ export const TvDisplayScreen: React.FC<TvDisplayScreenProps> = ({
                 </h1>
               </div>
             </div>
+
+            {currentSponsorAd && (
+              <div
+                className={`hidden xl:flex items-center gap-3 px-3.5 py-2 rounded-2xl bg-[#090A0F] border border-indigo-500/40 max-w-md transition-opacity duration-500 ease-in-out ${
+                  isSponsorAdFading ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                {currentSponsorAd.imageUrl && (
+                  <img
+                    src={currentSponsorAd.imageUrl}
+                    alt={currentSponsorAd.sponsorName}
+                    className="w-12 h-9 rounded-lg object-cover border border-indigo-500/30 shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <div className="text-[0.62em] font-mono-tabular uppercase tracking-wider font-bold text-amber-400 truncate">
+                    PATROCINADOR · {currentSponsorAd.sponsorName}
+                  </div>
+                  <div className="text-[0.78em] font-bold text-white truncate">
+                    {currentSponsorAd.shortDescription ||
+                      currentSponsorAd.offerText}
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <div className="px-4 py-1.5 rounded-2xl bg-[#090A0F] border border-[#26262E] text-right">
@@ -509,6 +574,116 @@ export const TvDisplayScreen: React.FC<TvDisplayScreenProps> = ({
             />
           </div>
         );
+
+      case 'sponsor_tv_widget': {
+        const isWide = widget.width >= widget.height * 1.35;
+        const cardStyle = broadcastConfig.cardStyle || 'glass';
+
+        return (
+          <div
+            className={`relative h-full w-full rounded-3xl overflow-hidden transition-all ${
+              cardStyle === 'vip_gold'
+                ? 'bg-[#090A0F] border-2 border-[#D9A05B] shadow-[0_0_24px_rgba(217,160,91,0.3)]'
+                : cardStyle === 'full_overlay'
+                ? 'bg-[#090A0F] border-2 border-indigo-500/60 shadow-[0_0_24px_rgba(99,102,241,0.28)]'
+                : 'bg-[#14151D]/90 backdrop-blur-md border-2 border-indigo-500/50 shadow-[0_0_20px_rgba(99,102,241,0.2)]'
+            }`}
+          >
+            {currentSponsorAd ? (
+              <div
+                className={`relative w-full h-full transition-opacity duration-500 ease-in-out ${
+                  isSponsorAdFading ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                {cardStyle === 'full_overlay' ? (
+                  <div className="relative w-full h-full">
+                    {currentSponsorAd.imageUrl && (
+                      <img
+                        src={currentSponsorAd.imageUrl}
+                        alt={currentSponsorAd.sponsorName}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-transparent p-4 flex flex-col justify-end">
+                      <span className="text-[0.68em] font-mono-tabular uppercase tracking-widest font-extrabold text-amber-400 truncate">
+                        ★ PATROCINADOR VIP · {currentSponsorAd.sponsorName}
+                      </span>
+                      <h3 className="font-display text-[1.1em] font-bold text-white truncate">
+                        {currentSponsorAd.headline}
+                      </h3>
+                      <p className="text-[0.76em] text-zinc-200 line-clamp-2 leading-snug">
+                        {currentSponsorAd.shortDescription ||
+                          currentSponsorAd.offerText}
+                      </p>
+                    </div>
+                  </div>
+                ) : isWide ? (
+                  /* Formato Ancho (Banner Horizontal): Imagen a la izquierda y texto a la derecha */
+                  <div className="w-full h-full flex items-center gap-4 p-3.5 sm:p-4">
+                    {currentSponsorAd.imageUrl && (
+                      <img
+                        src={currentSponsorAd.imageUrl}
+                        alt={currentSponsorAd.sponsorName}
+                        className="h-full w-2/5 max-w-[210px] rounded-2xl object-cover border border-white/15 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/40 text-[0.62em] font-mono-tabular uppercase tracking-wider font-extrabold text-amber-400 truncate">
+                        ★ {currentSponsorAd.sponsorName}
+                      </div>
+                      <h3 className="font-display text-[1.08em] font-bold text-white truncate">
+                        {currentSponsorAd.headline}
+                      </h3>
+                      <p className="text-[0.76em] text-zinc-300 line-clamp-2 leading-snug">
+                        {currentSponsorAd.shortDescription ||
+                          currentSponsorAd.offerText}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  /* Formato Alto o Cuadrado: Imagen arriba y descripción abajo */
+                  <div className="w-full h-full flex flex-col p-3.5 sm:p-4 gap-2.5">
+                    {currentSponsorAd.imageUrl && (
+                      <img
+                        src={currentSponsorAd.imageUrl}
+                        alt={currentSponsorAd.sponsorName}
+                        className="w-full h-3/5 rounded-2xl object-cover border border-white/15 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1 flex flex-col justify-center space-y-1">
+                      <div className="text-[0.65em] font-mono-tabular uppercase tracking-wider font-extrabold text-amber-400 truncate">
+                        ★ {currentSponsorAd.sponsorName}
+                      </div>
+                      <h3 className="font-display text-[1em] font-bold text-white truncate">
+                        {currentSponsorAd.headline}
+                      </h3>
+                      <p className="text-[0.74em] text-zinc-300 line-clamp-2 leading-snug">
+                        {currentSponsorAd.shortDescription ||
+                          currentSponsorAd.offerText}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="w-full h-full flex items-center justify-center p-4 text-center font-mono-tabular text-[0.8em] font-bold text-indigo-300">
+                📺 LA BARBERÍA TV · EN VIVO
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      case 'now_playing_tv':
+        return (
+          <NowPlayingTvWidget
+            widthPercent={widget.width}
+            heightPercent={widget.height}
+          />
+        );
+
+      case 'watch_party_tv':
+        return <WatchPartyTvWidget />;
     }
   };
 

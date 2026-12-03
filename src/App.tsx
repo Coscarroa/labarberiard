@@ -57,6 +57,25 @@ import {
 } from './components/FloatingLeftDock';
 import { TvDisplayScreen } from './components/TvDisplayScreen';
 import { TvLayoutCustomizer } from './components/admin/TvLayoutCustomizer';
+import { AdminInteractiveManualModal } from './components/admin/AdminInteractiveManualModal';
+import {
+  QuickPayTipModal,
+  DEFAULT_BARBER_PAY_HANDLES,
+  loadBarberPaymentProfiles,
+  saveBarberPaymentProfile,
+} from './components/QuickPayTipModal';
+import {
+  MembershipsModal,
+  consumeMembershipCutCredit,
+  findGiftCardByCode,
+  loadMembershipsState,
+  MEMBERSHIPS_SYNC_EVENT,
+  redeemGiftCardBalance,
+  type ActiveClientMembership,
+  type DigitalGiftCardVoucher,
+} from './components/MembershipsModal';
+import { WatchPartyManagerModal } from './components/WatchPartyManager';
+import { WATCH_PARTY_VIP_POINTS_EVENT } from './components/WatchPartyTvWidget';
 import {
   ClientHairProfile,
   PREFILL_MI_FICHA_EVENT,
@@ -695,6 +714,9 @@ export default function App() {
     role: UserRole;
     assignedChairId: string;
     allowBookingOnBreak: boolean;
+    zelleHandle: string;
+    cashAppTag: string;
+    venmoHandle: string;
   }>({
     fullName: '',
     username: '',
@@ -702,6 +724,9 @@ export default function App() {
     role: 'barber',
     assignedChairId: 'chair-1',
     allowBookingOnBreak: false,
+    zelleHandle: DEFAULT_BARBER_PAY_HANDLES['chair-1'].zelleHandle,
+    cashAppTag: DEFAULT_BARBER_PAY_HANDLES['chair-1'].cashAppTag,
+    venmoHandle: DEFAULT_BARBER_PAY_HANDLES['chair-1'].venmoHandle,
   });
   const [userCrudFeedback, setUserCrudFeedback] = useState<{
     type: 'success' | 'error';
@@ -881,7 +906,7 @@ export default function App() {
     styleName: string;
   } | null>(null);
 
-  // Formulario Único Unificado de Reserva (Vista A: Cliente)
+  // Formulario Único Unificado de Reserva (Vista A: Cliente) + Modo Combo Familiar Multi-Silla (2 a 4 personas)
   const [bookingForm, setBookingForm] = useState({
     chairId: 'chair-1',
     serviceId: INITIAL_SERVICES[0].id,
@@ -890,10 +915,92 @@ export default function App() {
     clientName: '',
     clientPhone: '',
   });
+  const [isFamilyBookingMode, setIsFamilyBookingMode] = useState<boolean>(false);
+  const [familyScheduleType, setFamilyScheduleType] = useState<
+    'simultaneous' | 'consecutive'
+  >('simultaneous');
+  const [familyGuests, setFamilyGuests] = useState<
+    Array<{
+      id: string;
+      guestName: string;
+      roleLabel: string;
+      serviceId: string;
+      chairId: string;
+    }>
+  >([
+    {
+      id: 'guest-1',
+      guestName: 'Padre (Titular)',
+      roleLabel: 'Padre / Titular',
+      serviceId: INITIAL_SERVICES[1]?.id || INITIAL_SERVICES[0].id,
+      chairId: 'chair-1',
+    },
+    {
+      id: 'guest-2',
+      guestName: 'Hijo',
+      roleLabel: 'Hijo / Niño',
+      serviceId: INITIAL_SERVICES[0].id,
+      chairId: 'chair-2',
+    },
+  ]);
+  const [isQuickPayTipModalOpen, setIsQuickPayTipModalOpen] =
+    useState<boolean>(false);
+  const [quickPayTargetChairId, setQuickPayTargetChairId] =
+    useState<string>('chair-1');
+  const [isMembershipsModalOpen, setIsMembershipsModalOpen] =
+    useState<boolean>(false);
+  const [membershipsModalInitialTab, setMembershipsModalInitialTab] =
+    useState<'passes' | 'giftcards' | 'admin'>('passes');
+  const [isWatchPartyAdminOpen, setIsWatchPartyAdminOpen] =
+    useState<boolean>(false);
+  const [activeMembershipPass, setActiveMembershipPass] =
+    useState<ActiveClientMembership | null>(
+      () => loadMembershipsState().activeMembership
+    );
+  const [giftCardInputCode, setGiftCardInputCode] = useState<string>('');
+  const [appliedGiftCard, setAppliedGiftCard] =
+    useState<DigitalGiftCardVoucher | null>(null);
+  const [giftCardError, setGiftCardError] = useState<string | null>(null);
   const [bookingFeedback, setBookingFeedback] = useState<{
     type: 'error' | 'success';
     message: string;
   } | null>(null);
+
+  // Sincronizar Pase Mensual "Siempre Fresco" y Puntos VIP de Watch Party
+  React.useEffect(() => {
+    const syncMemberships = () => {
+      setActiveMembershipPass(loadMembershipsState().activeMembership);
+    };
+    const handleWatchPartyPoints = (e: Event) => {
+      const custom = e as CustomEvent<{ points: number }>;
+      const pts = custom.detail?.points || 0;
+      if (pts > 0) {
+        setLoyaltyPoints((prev) => prev + pts);
+        setLoyaltyHistory((prev) => [
+          {
+            id: `lh-wp-${Date.now()}`,
+            date: new Date().toISOString().slice(0, 10),
+            description: 'Premio Quiniela Deportiva Watch Party en Vivo',
+            pointsDelta: pts,
+            orderCode: 'QUINIELA-VIP',
+          },
+          ...prev,
+        ]);
+      }
+    };
+    window.addEventListener(MEMBERSHIPS_SYNC_EVENT, syncMemberships);
+    window.addEventListener(
+      WATCH_PARTY_VIP_POINTS_EVENT,
+      handleWatchPartyPoints
+    );
+    return () => {
+      window.removeEventListener(MEMBERSHIPS_SYNC_EVENT, syncMemberships);
+      window.removeEventListener(
+        WATCH_PARTY_VIP_POINTS_EVENT,
+        handleWatchPartyPoints
+      );
+    };
+  }, []);
 
   // Modal de Confirmación de Reserva / Compra con Puntos VIP
   const [rewardConfirmationModal, setRewardConfirmationModal] = useState<{
@@ -935,6 +1042,7 @@ export default function App() {
     | 'fiscal_scranton'
     | 'pantalla_tv'
   >('clientes_crud');
+  const [isAdminManualOpen, setIsAdminManualOpen] = useState(false);
 
   // Quick Scan QR (Cámara en Paneles Barbero y Admin)
   const [quickScanOpen, setQuickScanOpen] = useState(false);
@@ -1227,18 +1335,33 @@ export default function App() {
               resolvedRole === 'barber'
                 ? userForm.assignedChairId
                 : undefined,
-            allowBookingOnBreak:
+              allowBookingOnBreak:
               resolvedRole === 'barber'
                 ? Boolean(userForm.allowBookingOnBreak)
                 : false,
+            zelleHandle:
+              resolvedRole === 'barber' ? userForm.zelleHandle.trim() : undefined,
+            cashAppTag:
+              resolvedRole === 'barber' ? userForm.cashAppTag.trim() : undefined,
+            venmoHandle:
+              resolvedRole === 'barber' ? userForm.venmoHandle.trim() : undefined,
           };
         })
       );
 
+      if (userForm.role === 'barber' && userForm.assignedChairId) {
+        saveBarberPaymentProfile(userForm.assignedChairId, {
+          barberName: cleanFullName,
+          zelleHandle: userForm.zelleHandle.trim() || '570-555-0191',
+          cashAppTag: userForm.cashAppTag.trim() || '$LaBarberiaRD',
+          venmoHandle: userForm.venmoHandle.trim() || '@LaBarberiaRD',
+        });
+      }
+
       setEditingUserId(null);
       setUserCrudFeedback({
         type: 'success',
-        message: `Usuario "${cleanFullName}" actualizado correctamente.`,
+        message: `Usuario "${cleanFullName}" y cuentas de pago directo (Zelle/CashApp/Venmo) actualizados correctamente.`,
       });
     } else {
       if (!cleanPassword || cleanPassword.length < 3) {
@@ -1261,9 +1384,24 @@ export default function App() {
           userForm.role === 'barber'
             ? Boolean(userForm.allowBookingOnBreak)
             : false,
+        zelleHandle:
+          userForm.role === 'barber' ? userForm.zelleHandle.trim() : undefined,
+        cashAppTag:
+          userForm.role === 'barber' ? userForm.cashAppTag.trim() : undefined,
+        venmoHandle:
+          userForm.role === 'barber' ? userForm.venmoHandle.trim() : undefined,
         active: true,
         createdAt: new Date().toISOString().split('T')[0],
       };
+
+      if (userForm.role === 'barber' && userForm.assignedChairId) {
+        saveBarberPaymentProfile(userForm.assignedChairId, {
+          barberName: cleanFullName,
+          zelleHandle: userForm.zelleHandle.trim() || '570-555-0191',
+          cashAppTag: userForm.cashAppTag.trim() || '$LaBarberiaRD',
+          venmoHandle: userForm.venmoHandle.trim() || '@LaBarberiaRD',
+        });
+      }
 
       setStaffUsers((prev) => [...prev, newUser]);
       setUserCrudFeedback({
@@ -1272,25 +1410,40 @@ export default function App() {
       });
     }
 
+    const defaultChair = chairs[0]?.id || 'chair-1';
+    const defaultHandles =
+      loadBarberPaymentProfiles()[defaultChair] ||
+      DEFAULT_BARBER_PAY_HANDLES['chair-1'];
     setUserForm({
       fullName: '',
       username: '',
       password: '',
       role: 'barber',
-      assignedChairId: chairs[0]?.id || 'chair-1',
+      assignedChairId: defaultChair,
       allowBookingOnBreak: false,
+      zelleHandle: defaultHandles.zelleHandle,
+      cashAppTag: defaultHandles.cashAppTag,
+      venmoHandle: defaultHandles.venmoHandle,
     });
   };
 
   const handleStartEditUser = (u: StaffUser) => {
     setEditingUserId(u.id);
+    const chairKey = u.assignedChairId || chairs[0]?.id || 'chair-1';
+    const storedHandles =
+      loadBarberPaymentProfiles()[chairKey] ||
+      DEFAULT_BARBER_PAY_HANDLES[chairKey] ||
+      DEFAULT_BARBER_PAY_HANDLES['chair-1'];
     setUserForm({
       fullName: u.fullName,
       username: u.username,
       password: u.password,
       role: u.role,
-      assignedChairId: u.assignedChairId || chairs[0]?.id || 'chair-1',
+      assignedChairId: chairKey,
       allowBookingOnBreak: Boolean(u.allowBookingOnBreak),
+      zelleHandle: u.zelleHandle || storedHandles.zelleHandle,
+      cashAppTag: u.cashAppTag || storedHandles.cashAppTag,
+      venmoHandle: u.venmoHandle || storedHandles.venmoHandle,
     });
     setUserCrudFeedback(null);
   };
@@ -1628,6 +1781,68 @@ export default function App() {
     return true;
   };
 
+  // Cálculo en vivo del Combo Familiar Multi-Silla (2 a 4 personas, 10% OFF en 2do+ cortes)
+  const familyBookingPricing = useMemo(() => {
+    let subtotal = 0;
+    let familyDiscount = 0;
+    const addMinutesToHHMM = (hhmm: string, addMin: number): string => {
+      const [hStr, mStr] = hhmm.split(':');
+      const total =
+        (parseInt(hStr, 10) || 10) * 60 + (parseInt(mStr, 10) || 0) + addMin;
+      const nh = Math.floor(total / 60) % 24;
+      const nm = total % 60;
+      return `${String(nh).padStart(2, '0')}:${String(nm).padStart(2, '0')}`;
+    };
+
+    let runningOffsetMin = 0;
+    const primaryChairId = familyGuests[0]?.chairId || bookingForm.chairId;
+
+    const guestBreakdown = familyGuests.map((g, idx) => {
+      const srv =
+        services.find((s) => s.id === g.serviceId) || services[0];
+      const effectiveChairId =
+        familyScheduleType === 'consecutive' ? primaryChairId : g.chairId;
+      const chair =
+        chairs.find((c) => c.id === effectiveChairId) || chairs[0];
+      const basePrice = srv.price;
+      const discount = idx >= 1 ? Number((basePrice * 0.1).toFixed(2)) : 0;
+      const finalPrice = Number((basePrice - discount).toFixed(2));
+      const assignedTime =
+        familyScheduleType === 'simultaneous'
+          ? bookingForm.time
+          : addMinutesToHHMM(bookingForm.time, runningOffsetMin);
+      runningOffsetMin += srv.duration || 30;
+
+      subtotal += basePrice;
+      familyDiscount += discount;
+
+      return {
+        ...g,
+        srv,
+        chair,
+        basePrice,
+        discount,
+        finalPrice,
+        assignedTime,
+      };
+    });
+
+    const totalAfterFamily = Number((subtotal - familyDiscount).toFixed(2));
+    return {
+      guestBreakdown,
+      subtotal: Number(subtotal.toFixed(2)),
+      familyDiscount: Number(familyDiscount.toFixed(2)),
+      totalAfterFamily,
+    };
+  }, [
+    familyGuests,
+    services,
+    chairs,
+    familyScheduleType,
+    bookingForm.time,
+    bookingForm.chairId,
+  ]);
+
   const handleBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setBookingFeedback(null);
@@ -1652,6 +1867,120 @@ export default function App() {
         type: 'error',
         message: 'Ingresa un número de WhatsApp válido (mínimo 8 dígitos).',
       });
+      return;
+    }
+
+    // MODO COMBO FAMILIAR MULTI-SILLA (2 a 4 personas)
+    if (isFamilyBookingMode) {
+      if (familyGuests.length < 2) {
+        setBookingFeedback({
+          type: 'error',
+          message: 'El Combo Familiar requiere entre 2 y 4 integrantes.',
+        });
+        return;
+      }
+
+      if (familyScheduleType === 'simultaneous') {
+        const chairIds = familyBookingPricing.guestBreakdown.map(
+          (g) => g.chair.id
+        );
+        const uniqueChairs = new Set(chairIds);
+        if (uniqueChairs.size !== chairIds.length) {
+          setBookingFeedback({
+            type: 'error',
+            message:
+              'En modo "Sillas Simultáneas (Misma Hora)" elige un barbero distinto para cada integrante, o cambia a "Turnos Consecutivos (Mismo Barbero)".',
+          });
+          return;
+        }
+      }
+
+      const createdFamilyApts: Appointment[] =
+        familyBookingPricing.guestBreakdown.map((item, idx) => {
+          const pts = Math.round(item.finalPrice * POINTS_PER_DOLLAR);
+          return {
+            id: `apt-fam-${Date.now()}-${idx}`,
+            chairId: item.chair.id,
+            barberName: item.chair.barberName,
+            serviceId: item.srv.id,
+            serviceName: `${item.srv.name} (${item.guestName || item.roleLabel})`,
+            servicePrice: item.finalPrice,
+            serviceDuration: item.srv.duration,
+            date: bookingForm.date,
+            time: item.assignedTime,
+            clientName: `${cleanName} · ${item.guestName || item.roleLabel}`,
+            clientPhone: cleanPhone,
+            pointsEarned: pts,
+            status: 'pendiente',
+          };
+        });
+
+      const totalEarnedPts = createdFamilyApts.reduce(
+        (acc, a) => acc + a.pointsEarned,
+        0
+      );
+      const updatedBalance = loyaltyPoints + totalEarnedPts;
+      const newTier = calculateVipTier(updatedBalance);
+
+      setAppointments((prev) => [...createdFamilyApts, ...prev]);
+      setLoyaltyPoints(updatedBalance);
+      setLoyaltyHistory((prev) => [
+        {
+          id: `lh-fam-${Date.now()}`,
+          date: bookingForm.date,
+          description: `Combo Familiar (${familyGuests.length} sillas · -10% 2do+ cortes)`,
+          pointsDelta: totalEarnedPts,
+          orderCode: `FAM-${Date.now().toString().slice(-4)}`,
+        },
+        ...prev,
+      ]);
+
+      const guestLines = familyBookingPricing.guestBreakdown
+        .map(
+          (item, i) =>
+            `${i + 1}. ${item.guestName || item.roleLabel}: ${item.srv.name} con ${item.chair.barberName} (Silla #0${item.chair.number}) a las ${item.assignedTime} hrs ($${item.finalPrice} USD${item.discount > 0 ? ' · 10% OFF Familiar' : ''})`
+        )
+        .join('\n');
+
+      const waFamilyMessage =
+        `¡Qué lo qué ${cleanName}! 👨‍👦 Tu *Reserva Familiar Multi-Silla* en ${BRAND_NAME} para el ${bookingForm.date} (${
+          familyScheduleType === 'simultaneous'
+            ? 'Sillas Simultáneas'
+            : 'Turnos Consecutivos'
+        }) está confirmada:\n\n` +
+        `${guestLines}\n\n` +
+        `💰 Subtotal: $${familyBookingPricing.subtotal} USD\n` +
+        `🏷️ Descuento Combo Familiar (10% en 2do+ cortes): -$${familyBookingPricing.familyDiscount} USD\n` +
+        `✅ *Total Grupo: $${familyBookingPricing.totalAfterFamily} USD* (+${totalEarnedPts} pts VIP)\n\n` +
+        `¡Los esperamos en la barbería!`;
+
+      setQuickPayTargetChairId(
+        familyBookingPricing.guestBreakdown[0]?.chair.id || 'chair-1'
+      );
+
+      setRewardConfirmationModal({
+        type: 'reserva',
+        code: `FAM-${Math.floor(1000 + Math.random() * 9000)}`,
+        customerName: `${cleanName} (${familyGuests.length} personas)`,
+        summaryTitle: `Combo Familiar (${
+          familyScheduleType === 'simultaneous'
+            ? 'Sillas Simultáneas'
+            : 'Turnos Consecutivos'
+        }) · Total $${familyBookingPricing.totalAfterFamily} USD (Ahorraste $${familyBookingPricing.familyDiscount} USD)`,
+        totalPaid: familyBookingPricing.totalAfterFamily,
+        vipDiscountSaved: familyBookingPricing.familyDiscount,
+        vipTierName: vipTier.name,
+        pointsEarned: totalEarnedPts,
+        pointsRedeemed: 0,
+        newTotalBalance: updatedBalance,
+        newTierName: newTier.name,
+        whatsappUrl: `https://wa.me/${cleanPhone}?text=${encodeURIComponent(
+          waFamilyMessage
+        )}`,
+      });
+
+      setBookingForm((prev) => ({ ...prev, clientName: '', clientPhone: '' }));
+      setAttachedTryOnBooking(null);
       return;
     }
 
@@ -1687,13 +2016,38 @@ export default function App() {
       return;
     }
 
-    const vipDiscountAmount = Number(
-      (selectedService.price * vipTier.discountRate).toFixed(2)
+    const isCoveredByVipPass = Boolean(
+      activeMembershipPass && activeMembershipPass.remainingCuts > 0
     );
+
+    const vipDiscountAmount = isCoveredByVipPass
+      ? selectedService.price
+      : Number((selectedService.price * vipTier.discountRate).toFixed(2));
+    const priceBeforeGiftCard = isCoveredByVipPass
+      ? 0
+      : Number((selectedService.price - vipDiscountAmount).toFixed(2));
+
+    let giftCardDeducted = 0;
+    if (!isCoveredByVipPass && appliedGiftCard && priceBeforeGiftCard > 0) {
+      giftCardDeducted = Math.min(
+        appliedGiftCard.remainingBalance,
+        priceBeforeGiftCard
+      );
+    }
+
     const finalServicePrice = Number(
-      (selectedService.price - vipDiscountAmount).toFixed(2)
+      Math.max(0, priceBeforeGiftCard - giftCardDeducted).toFixed(2)
     );
-    const earnedPts = Math.round(finalServicePrice * POINTS_PER_DOLLAR);
+    const earnedPts = Math.round(selectedService.price * POINTS_PER_DOLLAR);
+
+    if (isCoveredByVipPass) {
+      const updatedPass = consumeMembershipCutCredit();
+      setActiveMembershipPass(updatedPass);
+    } else if (giftCardDeducted > 0 && appliedGiftCard) {
+      redeemGiftCardBalance(appliedGiftCard.code, giftCardDeducted);
+      setAppliedGiftCard(null);
+      setGiftCardInputCode('');
+    }
 
     const newApt: Appointment = {
       id: `apt-${Date.now()}`,
@@ -1702,6 +2056,10 @@ export default function App() {
       serviceId: selectedService.id,
       serviceName: attachedTryOnBooking
         ? `${selectedService.name} (IA Try-On: ${attachedTryOnBooking.styleName})`
+        : isCoveredByVipPass
+        ? `${selectedService.name} (Pase Siempre Fresco)`
+        : giftCardDeducted > 0
+        ? `${selectedService.name} (Gift Card)`
         : selectedService.name,
       servicePrice: finalServicePrice,
       serviceDuration: selectedService.duration,
@@ -1723,7 +2081,9 @@ export default function App() {
       {
         id: `lh-${Date.now()}`,
         date: bookingForm.date,
-        description: `Reserva (${vipTier.name} VIP): ${selectedService.name}`,
+        description: isCoveredByVipPass
+          ? `Reserva con Pase VIP Siempre Fresco ($0 hoy): ${selectedService.name}`
+          : `Reserva (${vipTier.name} VIP): ${selectedService.name}`,
         pointsDelta: earnedPts,
         orderCode: `TURNO-${newApt.id.slice(-4)}`,
       },
@@ -1731,8 +2091,16 @@ export default function App() {
     ]);
 
     const waText = encodeURIComponent(
-      `¡Qué lo qué ${cleanName}! Tu turno en ${BRAND_NAME} con ${selectedChair.barberName} (Silla #0${selectedChair.number}) para ${newApt.serviceName} está confirmado para el ${bookingForm.date} a las ${bookingForm.time}. ¡Te esperamos!`
+      `¡Qué lo qué ${cleanName}! Tu turno en ${BRAND_NAME} con ${selectedChair.barberName} (Silla #0${selectedChair.number}) para ${newApt.serviceName} está confirmado para el ${bookingForm.date} a las ${bookingForm.time}${
+        isCoveredByVipPass
+          ? ' (Cubierto por tu Pase VIP · $0 a pagar hoy)'
+          : giftCardDeducted > 0
+          ? ` (Gift Card -$${giftCardDeducted} USD · Total $${finalServicePrice} USD)`
+          : ''
+      }. ¡Te esperamos!`
     );
+
+    setQuickPayTargetChairId(selectedChair.id);
 
     setRewardConfirmationModal({
       type: 'reserva',
@@ -1740,7 +2108,7 @@ export default function App() {
       customerName: cleanName,
       summaryTitle: `${newApt.serviceName} · Silla #0${selectedChair.number} (${selectedChair.nickname})`,
       totalPaid: finalServicePrice,
-      vipDiscountSaved: vipDiscountAmount,
+      vipDiscountSaved: vipDiscountAmount + giftCardDeducted,
       vipTierName: vipTier.name,
       pointsEarned: earnedPts,
       pointsRedeemed: 0,
@@ -2555,29 +2923,42 @@ export default function App() {
                     </p>
                   </div>
 
-                  {selectedChairObj.status === 'ocupado' && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => toggleWatchChairPush(selectedChairObj.id)}
-                      className={`min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shrink-0 cursor-pointer transition-colors ${
-                        isSelectedChairWatched
-                          ? 'bg-[#22c55e] text-[#0B0B0D]'
-                          : 'bg-[#16161A] text-[#D9A05B] border border-[#D9A05B]'
-                      }`}
+                      onClick={() => {
+                        setQuickPayTargetChairId(selectedChairObj.id);
+                        setIsQuickPayTipModalOpen(true);
+                      }}
+                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors"
                     >
-                      {isSelectedChairWatched ? (
-                        <>
-                          <Check className="w-4 h-4" />
-                          <span>Aviso activado al liberar</span>
-                        </>
-                      ) : (
-                        <>
-                          <Bell className="w-4 h-4" />
-                          <span>Notificarme cuando quede libre</span>
-                        </>
-                      )}
+                      <span>{t.quickPayTip.triggerBtn}</span>
                     </button>
-                  )}
+
+                    {selectedChairObj.status === 'ocupado' && (
+                      <button
+                        type="button"
+                        onClick={() => toggleWatchChairPush(selectedChairObj.id)}
+                        className={`min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shrink-0 cursor-pointer transition-colors ${
+                          isSelectedChairWatched
+                            ? 'bg-[#22c55e] text-[#0B0B0D]'
+                            : 'bg-[#16161A] text-[#D9A05B] border border-[#D9A05B]'
+                        }`}
+                      >
+                        {isSelectedChairWatched ? (
+                          <>
+                            <Check className="w-4 h-4" />
+                            <span>Aviso activado al liberar</span>
+                          </>
+                        ) : (
+                          <>
+                            <Bell className="w-4 h-4" />
+                            <span>Notificarme cuando quede libre</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -2644,82 +3025,374 @@ export default function App() {
                   </div>
                 )}
 
+                {/* BADGE DE COBERTURA POR PASE MENSUAL "SIEMPRE FRESCO" ($0 A PAGAR HOY) */}
+                {activeMembershipPass &&
+                activeMembershipPass.remainingCuts > 0 ? (
+                  <div className="p-3.5 rounded-2xl bg-gradient-to-r from-[#1A160B] via-[#121814] to-[#1A160B] border-2 border-[#D4AF37] shadow-[0_0_25px_rgba(212,175,55,0.2)] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
+                        <Crown className="w-3.5 h-3.5 text-[#D4AF37]" />
+                        {t.memberships.coveredByPassBadge}
+                      </span>
+                      <span className="text-[11px] font-mono-tabular font-black text-[#D4AF37]">
+                        {activeMembershipPass.remainingCuts}/
+                        {activeMembershipPass.totalCutsPerMonth} disp.
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-300">
+                      {t.memberships.coveredByPassDetail}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#0B0B0D] border border-[#D4AF37]/35">
+                    <span className="text-[11px] text-zinc-300 font-semibold">
+                      👑 ¿Cortes ilimitados o enviar Gift Card por WhatsApp?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMembershipsModalInitialTab('passes');
+                        setIsMembershipsModalOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-amber-400 text-zinc-950 text-[11px] font-black shrink-0 cursor-pointer"
+                    >
+                      {t.memberships.triggerBtn}
+                    </button>
+                  </div>
+                )}
+
                 <form
                   onSubmit={handleBookingSubmit}
                   className="space-y-5"
                   noValidate
                 >
-                  {/* PASO 1: Elige tu Corte / Servicio */}
+                  {/* SELECTOR DE MODO: INDIVIDUAL VS RESERVA FAMILIAR / PADRE E HIJO (2+ PERSONAS) */}
                   <div className="space-y-2">
-                    <label
-                      htmlFor="bookService"
-                      className="block text-xs font-bold uppercase tracking-wider text-[#D9A05B]"
-                    >
-                      Paso 1 · Elige tu Corte o Servicio
-                    </label>
-                    <select
-                      id="bookService"
-                      value={bookingForm.serviceId}
-                      onChange={(e) =>
-                        setBookingForm({
-                          ...bookingForm,
-                          serviceId: e.target.value,
-                        })
-                      }
-                      className="w-full min-h-[48px] px-4 py-3 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
-                    >
-                      {services.map((srv) => (
-                        <option key={srv.id} value={srv.id}>
-                          {srv.name} — ${srv.price} USD ({srv.duration} min)
-                        </option>
-                      ))}
-                    </select>
-                    <p className="text-[11px] text-[#A1A1AA] leading-relaxed">
-                      {selectedServiceObj.description}
-                    </p>
+                    <div className="grid grid-cols-1 gap-2 p-1.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsFamilyBookingMode(false);
+                          setBookingFeedback(null);
+                        }}
+                        className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                          !isFamilyBookingMode
+                            ? 'bg-[#D9A05B] text-[#0B0B0D] shadow-md'
+                            : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
+                        }`}
+                      >
+                        <span>{t.familyBooking.modeIndividual}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsFamilyBookingMode(true);
+                          setBookingFeedback(null);
+                        }}
+                        className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                          isFamilyBookingMode
+                            ? 'bg-gradient-to-r from-[#D4AF37] to-amber-500 text-zinc-950 shadow-md'
+                            : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
+                        }`}
+                      >
+                        <span className="truncate">{t.familyBooking.modeFamily}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-black shrink-0 ${
+                            isFamilyBookingMode
+                              ? 'bg-zinc-950 text-[#D4AF37]'
+                              : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                          }`}
+                        >
+                          {t.familyBooking.familyDiscountTag}
+                        </span>
+                      </button>
+                    </div>
                   </div>
 
-                  {/* PASO 2: Elige tu Barbero o Silla en el Mapa */}
-                  <div className="space-y-2">
-                    <label
-                      htmlFor="bookChair"
-                      className="block text-xs font-bold uppercase tracking-wider text-[#D9A05B]"
-                    >
-                      Paso 2 · Barbero o Silla (Sincronizado con el Mapa)
-                    </label>
-                    <select
-                      id="bookChair"
-                      value={bookingForm.chairId}
-                      onChange={(e) =>
-                        setBookingForm({
-                          ...bookingForm,
-                          chairId: e.target.value,
-                        })
-                      }
-                      className="w-full min-h-[48px] px-4 py-3 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
-                    >
-                      {bookableChairsForStep2.map((c) => {
-                        const isBreakBookable =
-                          c.status === 'fuera' && canBookChairOnBreak(c.id);
-                        return (
-                          <option key={c.id} value={c.id}>
-                            Silla #0{c.number} — {c.barberName} [
-                            {isBreakBookable
-                              ? t.bookingSection.availableOnBreakTag
-                              : getStatusMeta(c.status).shortLabel}
-                            ]
-                          </option>
-                        );
-                      })}
-                    </select>
-                    {selectedChairObj.status === 'fuera' &&
-                      canBookChairOnBreak(selectedChairObj.id) && (
-                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-[11px] font-semibold text-amber-300">
-                          <Clock className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                          <span>{t.bookingSection.availableOnBreakTag}</span>
+                  {!isFamilyBookingMode ? (
+                    <>
+                      {/* PASO 1: Elige tu Corte / Servicio */}
+                      <div className="space-y-2">
+                        <label
+                          htmlFor="bookService"
+                          className="block text-xs font-bold uppercase tracking-wider text-[#D9A05B]"
+                        >
+                          Paso 1 · Elige tu Corte o Servicio
+                        </label>
+                        <select
+                          id="bookService"
+                          value={bookingForm.serviceId}
+                          onChange={(e) =>
+                            setBookingForm({
+                              ...bookingForm,
+                              serviceId: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[48px] px-4 py-3 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                        >
+                          {services.map((srv) => (
+                            <option key={srv.id} value={srv.id}>
+                              {srv.name} — ${srv.price} USD ({srv.duration} min)
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-[11px] text-[#A1A1AA] leading-relaxed">
+                          {selectedServiceObj.description}
+                        </p>
+                      </div>
+
+                      {/* PASO 2: Elige tu Barbero o Silla en el Mapa */}
+                      <div className="space-y-2">
+                        <label
+                          htmlFor="bookChair"
+                          className="block text-xs font-bold uppercase tracking-wider text-[#D9A05B]"
+                        >
+                          Paso 2 · Barbero o Silla (Sincronizado con el Mapa)
+                        </label>
+                        <select
+                          id="bookChair"
+                          value={bookingForm.chairId}
+                          onChange={(e) =>
+                            setBookingForm({
+                              ...bookingForm,
+                              chairId: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[48px] px-4 py-3 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
+                        >
+                          {bookableChairsForStep2.map((c) => {
+                            const isBreakBookable =
+                              c.status === 'fuera' && canBookChairOnBreak(c.id);
+                            return (
+                              <option key={c.id} value={c.id}>
+                                Silla #0{c.number} — {c.barberName} [
+                                {isBreakBookable
+                                  ? t.bookingSection.availableOnBreakTag
+                                  : getStatusMeta(c.status).shortLabel}
+                                ]
+                              </option>
+                            );
+                          })}
+                        </select>
+                        {selectedChairObj.status === 'fuera' &&
+                          canBookChairOnBreak(selectedChairObj.id) && (
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-[11px] font-semibold text-amber-300">
+                              <Clock className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                              <span>{t.bookingSection.availableOnBreakTag}</span>
+                            </div>
+                          )}
+                      </div>
+                    </>
+                  ) : (
+                    /* MODO COMBO FAMILIAR MULTI-SILLA (2 a 4 personas) */
+                    <div className="space-y-4 p-4 rounded-2xl bg-[#0B0B0D] border border-[#D4AF37]/50">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-[#D4AF37]">
+                          👨‍👦 {t.familyBooking.familyBadge}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold">
+                          {t.familyBooking.familyDiscountTag}
+                        </span>
+                      </div>
+
+                      {/* Selector Sillas Simultáneas vs Turnos Consecutivos */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setFamilyScheduleType('simultaneous')}
+                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                            familyScheduleType === 'simultaneous'
+                              ? 'bg-[#D4AF37]/15 border-[#D4AF37] text-white'
+                              : 'bg-zinc-900/70 border-zinc-800 text-zinc-400'
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-[#D4AF37]">
+                            {t.familyBooking.scheduleModeSimultaneous}
+                          </div>
+                          <p className="text-[10px] text-zinc-400 mt-0.5 leading-snug">
+                            {t.familyBooking.scheduleModeSimultaneousDesc}
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setFamilyScheduleType('consecutive')}
+                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                            familyScheduleType === 'consecutive'
+                              ? 'bg-[#D4AF37]/15 border-[#D4AF37] text-white'
+                              : 'bg-zinc-900/70 border-zinc-800 text-zinc-400'
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-[#D4AF37]">
+                            {t.familyBooking.scheduleModeConsecutive}
+                          </div>
+                          <p className="text-[10px] text-zinc-400 mt-0.5 leading-snug">
+                            {t.familyBooking.scheduleModeConsecutiveDesc}
+                          </p>
+                        </button>
+                      </div>
+
+                      {/* Lista de Integrantes (2 a 4 personas) */}
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-zinc-200">
+                            {t.familyBooking.guestsHeading} ({familyGuests.length}/4)
+                          </span>
+                          {familyGuests.length < 4 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextIdx = familyGuests.length + 1;
+                                const nextChair =
+                                  bookableChairsForStep2[
+                                    (nextIdx - 1) % bookableChairsForStep2.length
+                                  ]?.id || 'chair-1';
+                                setFamilyGuests((prev) => [
+                                  ...prev,
+                                  {
+                                    id: `guest-${Date.now()}`,
+                                    guestName:
+                                      nextIdx === 3 ? 'Hermano / Hijo 2' : 'Familiar 4',
+                                    roleLabel: t.familyBooking.guestRoleBrother,
+                                    serviceId: services[0]?.id || 'srv-1',
+                                    chairId: nextChair,
+                                  },
+                                ]);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#D4AF37]/20 hover:bg-[#D4AF37]/30 border border-[#D4AF37]/50 text-[#D4AF37] text-[11px] font-bold cursor-pointer"
+                            >
+                              {t.familyBooking.addGuestBtn}
+                            </button>
+                          )}
                         </div>
-                      )}
-                  </div>
+
+                        {familyBookingPricing.guestBreakdown.map((guest, idx) => (
+                          <div
+                            key={guest.id}
+                            className="p-3 rounded-xl bg-[#14151D] border border-zinc-800 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <span className="px-2 py-0.5 rounded bg-[#D4AF37] text-zinc-950 text-[10px] font-black">
+                                  #{idx + 1}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={guest.guestName}
+                                  onChange={(e) =>
+                                    setFamilyGuests((prev) =>
+                                      prev.map((item) =>
+                                        item.id === guest.id
+                                          ? { ...item, guestName: e.target.value }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                  placeholder={t.familyBooking.guestPlaceholder}
+                                  className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-xs font-bold text-white focus:outline-none focus:border-[#D4AF37]"
+                                />
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <span className="text-[11px] font-mono-tabular text-emerald-400 font-bold">
+                                  {guest.assignedTime} hrs · ${guest.finalPrice}
+                                  {guest.discount > 0 && (
+                                    <span className="text-[10px] text-amber-300 ml-1">
+                                      (-10%)
+                                    </span>
+                                  )}
+                                </span>
+                                {familyGuests.length > 2 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setFamilyGuests((prev) =>
+                                        prev.filter((item) => item.id !== guest.id)
+                                      )
+                                    }
+                                    className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+                                  >
+                                    {t.familyBooking.removeGuestBtn}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <select
+                                value={guest.serviceId}
+                                onChange={(e) =>
+                                  setFamilyGuests((prev) =>
+                                    prev.map((item) =>
+                                      item.id === guest.id
+                                        ? { ...item, serviceId: e.target.value }
+                                        : item
+                                    )
+                                  )
+                                }
+                                className="px-2.5 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-white focus:outline-none focus:border-[#D4AF37]"
+                              >
+                                {services.map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.name} (${s.price} · {s.duration}m)
+                                  </option>
+                                ))}
+                              </select>
+
+                              {familyScheduleType === 'simultaneous' || idx === 0 ? (
+                                <select
+                                  value={guest.chairId}
+                                  onChange={(e) =>
+                                    setFamilyGuests((prev) =>
+                                      prev.map((item) =>
+                                        item.id === guest.id
+                                          ? { ...item, chairId: e.target.value }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                  className="px-2.5 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-white focus:outline-none focus:border-[#D4AF37]"
+                                >
+                                  {bookableChairsForStep2.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      Silla #0{c.number} · {c.barberName}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <div className="px-2.5 py-2 rounded-lg bg-zinc-900/60 border border-zinc-800 text-[11px] text-zinc-400 flex items-center">
+                                  Mismo barbero: Silla #0{guest.chair.number} (
+                                  {guest.chair.nickname})
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Resumen de Descuento Familiar */}
+                      <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 space-y-1 text-xs">
+                        <div className="flex justify-between text-zinc-400">
+                          <span>{t.familyBooking.subtotalLabel}</span>
+                          <span className="font-mono-tabular">
+                            ${familyBookingPricing.subtotal} USD
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-emerald-400 font-semibold">
+                          <span>{t.familyBooking.familyDiscountLabel}</span>
+                          <span className="font-mono-tabular">
+                            -${familyBookingPricing.familyDiscount} USD
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-sm font-black text-[#D4AF37] pt-1 border-t border-zinc-800">
+                          <span>{t.familyBooking.finalTotalLabel}</span>
+                          <span className="font-mono-tabular">
+                            ${familyBookingPricing.totalAfterFamily} USD
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* PASO 3: Fecha, Hora y Tus Datos de Confirmación */}
                   <div className="space-y-4 pt-2 border-t border-[#26262E]">
@@ -2822,6 +3495,79 @@ export default function App() {
                         className="w-full min-h-[48px] px-4 py-2.5 text-sm font-mono-tabular bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
                       />
                     </div>
+
+                    {/* VALIDADOR DE CÓDIGOS DE TARJETA DE REGALO DIGITAL (GIFT CARDS WHATSAPP) */}
+                    <div className="p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#26262E] space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#D4AF37]">
+                          {t.memberships.redeemSectionHeading}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMembershipsModalInitialTab('giftcards');
+                            setIsMembershipsModalOpen(true);
+                          }}
+                          className="text-[11px] font-bold text-amber-300 hover:underline cursor-pointer"
+                        >
+                          Comprar / Enviar Gift Card →
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={giftCardInputCode}
+                          onChange={(e) => {
+                            setGiftCardInputCode(e.target.value.toUpperCase());
+                            setGiftCardError(null);
+                          }}
+                          placeholder={t.memberships.redeemInputPlaceholder}
+                          className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#16161A] border border-[#26262E] font-mono-tabular text-xs text-white uppercase focus:outline-none focus:border-[#D4AF37]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const found = findGiftCardByCode(giftCardInputCode);
+                            if (found) {
+                              setAppliedGiftCard(found);
+                              setGiftCardError(null);
+                            } else {
+                              setAppliedGiftCard(null);
+                              setGiftCardError(
+                                t.memberships.redeemInvalidError
+                              );
+                            }
+                          }}
+                          className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#D4AF37]/20 hover:bg-[#D4AF37]/30 border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-black cursor-pointer shrink-0"
+                        >
+                          {t.memberships.redeemValidateBtn}
+                        </button>
+                      </div>
+
+                      {appliedGiftCard && (
+                        <div className="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-between gap-2 text-xs text-emerald-300">
+                          <span>
+                            ✓ <strong>{t.memberships.redeemAppliedBadge}:</strong>{' '}
+                            {appliedGiftCard.code} ($
+                            {appliedGiftCard.remainingBalance} USD disp.)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setAppliedGiftCard(null)}
+                            className="text-[11px] text-zinc-300 hover:text-white underline cursor-pointer"
+                          >
+                            Quitar
+                          </button>
+                        </div>
+                      )}
+
+                      {giftCardError && (
+                        <p className="text-[11px] text-red-400">
+                          {giftCardError}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   {bookingFeedback && (
@@ -2839,8 +3585,21 @@ export default function App() {
                   >
                     <CalendarCheck className="w-5 h-5" />
                     <span>
-                      Confirmar Reserva (${serviceFinalPrice} USD · +
-                      {Math.round(serviceFinalPrice * POINTS_PER_DOLLAR)} pts VIP)
+                      {isFamilyBookingMode
+                        ? `Confirmar Combo Familiar (${familyGuests.length} personas · $${familyBookingPricing.totalAfterFamily} USD)`
+                        : activeMembershipPass &&
+                          activeMembershipPass.remainingCuts > 0
+                        ? `Confirmar con Pase VIP ($0 a pagar hoy · +${Math.round(
+                            selectedServiceObj.price * POINTS_PER_DOLLAR
+                          )} pts VIP)`
+                        : appliedGiftCard
+                        ? `Confirmar con Gift Card ($${Math.max(
+                            0,
+                            serviceFinalPrice - appliedGiftCard.remainingBalance
+                          ).toFixed(2)} USD a pagar hoy)`
+                        : `Confirmar Reserva ($${serviceFinalPrice} USD · +${Math.round(
+                            serviceFinalPrice * POINTS_PER_DOLLAR
+                          )} pts VIP)`}
                     </span>
                   </button>
                 </form>
@@ -2980,9 +3739,21 @@ export default function App() {
                   </h2>
                 </div>
 
-                <div className="px-4 py-2 rounded-xl bg-[#0B0B0D] border border-[#D9A05B]/40 text-xs font-mono-tabular text-[#D9A05B]">
-                  Tu saldo VIP: <strong>{loyaltyPoints} pts</strong> (
-                  {Math.round(vipTier.discountRate * 100)}% desc. activo)
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMembershipsModalInitialTab('passes');
+                      setIsMembershipsModalOpen(true);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-amber-500 text-zinc-950 text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-md"
+                  >
+                    <span>{t.memberships.triggerBtn}</span>
+                  </button>
+                  <div className="px-4 py-2 rounded-xl bg-[#0B0B0D] border border-[#D9A05B]/40 text-xs font-mono-tabular text-[#D9A05B]">
+                    Tu saldo VIP: <strong>{loyaltyPoints} pts</strong> (
+                    {Math.round(vipTier.discountRate * 100)}% desc. activo)
+                  </div>
                 </div>
               </div>
 
@@ -3624,8 +4395,35 @@ export default function App() {
                   </h1>
                 </div>
 
-                {/* Acciones Rápidas + Resumen Ejecutivo */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+                {/* Acciones Rápidas + Manual Interactivo + Resumen Ejecutivo */}
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMembershipsModalInitialTab('admin');
+                      setIsMembershipsModalOpen(true);
+                    }}
+                    className="min-h-[48px] bg-[#D4AF37]/15 hover:bg-[#D4AF37]/25 text-[#D4AF37] border border-[#D4AF37]/50 rounded-xl px-3.5 py-2 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0"
+                  >
+                    <span>{t.memberships.triggerBtn}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsWatchPartyAdminOpen(true)}
+                    className="min-h-[48px] bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 rounded-xl px-3.5 py-2 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0"
+                  >
+                    <span>{t.watchParty.triggerBtn}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsAdminManualOpen(true)}
+                    className="min-h-[48px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 rounded-xl px-3.5 py-2 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0"
+                  >
+                    <span>{t.adminManual.triggerButton}</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => openQuickScanner('quick_checkin')}
@@ -3869,7 +4667,10 @@ export default function App() {
                 SUB-MÓDULO 1: GESTIÓN DE USUARIOS Y ROLES (CRUD COMPLETO RBAC)
                ================================================================= */}
             {adminSubTab === 'usuarios' && (
-              <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              <section
+                id="admin-section-usuarios"
+                className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+              >
                 {/* Formulario Crear / Editar Usuario */}
                 <div className="lg:col-span-5 bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
                   <div className="flex items-center justify-between pb-4 border-b border-[#26262E]">
@@ -3891,6 +4692,9 @@ export default function App() {
                             role: 'barber',
                             assignedChairId: chairs[0]?.id || 'chair-1',
                             allowBookingOnBreak: false,
+                            zelleHandle: '',
+                            cashAppTag: '',
+                            venmoHandle: '',
                           });
                         }}
                         className="text-xs text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
@@ -3993,12 +4797,20 @@ export default function App() {
                             </label>
                             <select
                               value={userForm.assignedChairId}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                const nextChair = e.target.value;
+                                const handles =
+                                  loadBarberPaymentProfiles()[nextChair] ||
+                                  DEFAULT_BARBER_PAY_HANDLES[nextChair] ||
+                                  DEFAULT_BARBER_PAY_HANDLES['chair-1'];
                                 setUserForm({
                                   ...userForm,
-                                  assignedChairId: e.target.value,
-                                })
-                              }
+                                  assignedChairId: nextChair,
+                                  zelleHandle: handles.zelleHandle,
+                                  cashAppTag: handles.cashAppTag,
+                                  venmoHandle: handles.venmoHandle,
+                                });
+                              }}
                               className="w-full min-h-[46px] px-3.5 py-2.5 text-sm bg-[#0B0B0D] border border-[#26262E] rounded-xl text-[#F4F4F6] focus:border-[#D9A05B] focus:outline-none"
                             >
                               {chairs.map((c) => (
@@ -4043,18 +4855,80 @@ export default function App() {
                               />
                             </button>
                           </div>
+
+                          {/* Cuentas de Pago Directo & Propina del Barbero (Zelle, CashApp, Venmo) */}
+                          <div className="sm:col-span-2 p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#D4AF37]/40 space-y-3">
+                            <div className="text-xs font-bold text-[#D4AF37]">
+                              💸 {t.quickPayTip.adminHandlesHeading}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                              <div>
+                                <label className="block text-[11px] text-zinc-400 mb-1">
+                                  {t.quickPayTip.zelleLabel}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={userForm.zelleHandle}
+                                  onChange={(e) =>
+                                    setUserForm({
+                                      ...userForm,
+                                      zelleHandle: e.target.value,
+                                    })
+                                  }
+                                  placeholder="570-555-0191"
+                                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-white focus:outline-none focus:border-[#D4AF37]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-zinc-400 mb-1">
+                                  {t.quickPayTip.cashAppLabel}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={userForm.cashAppTag}
+                                  onChange={(e) =>
+                                    setUserForm({
+                                      ...userForm,
+                                      cashAppTag: e.target.value,
+                                    })
+                                  }
+                                  placeholder="$Cashtag"
+                                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-emerald-300 focus:outline-none focus:border-[#D4AF37]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-zinc-400 mb-1">
+                                  {t.quickPayTip.venmoLabel}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={userForm.venmoHandle}
+                                  onChange={(e) =>
+                                    setUserForm({
+                                      ...userForm,
+                                      venmoHandle: e.target.value,
+                                    })
+                                  }
+                                  placeholder="@usuario"
+                                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-sky-300 focus:outline-none focus:border-[#D4AF37]"
+                                />
+                              </div>
+                            </div>
+                          </div>
                         </>
                       )}
                     </div>
 
-                    <button
+                    <SaveButton
                       type="submit"
-                      className="w-full min-h-[50px] py-3 px-5 text-xs font-bold bg-[#D9A05B] text-[#0B0B0D] rounded-xl hover:bg-[#E5B26F] cursor-pointer transition-colors shadow-lg"
-                    >
-                      {editingUserId
-                        ? 'Guardar Cambios de Usuario'
-                        : '+ Registrar Usuario en Sistema'}
-                    </button>
+                      fullWidth
+                      label={
+                        editingUserId
+                          ? 'Guardar Cambios de Usuario'
+                          : '+ Registrar Usuario en Sistema'
+                      }
+                      toastMessage={t.quickPayTip.handlesSavedToast}
+                    />
                   </form>
                 </div>
 
@@ -4243,7 +5117,10 @@ export default function App() {
                 SUB-MÓDULO 2: CONFIGURACIÓN DEL MAPA ARQUITECTÓNICO 2D (DRAG & DROP + GUÍAS LÁSER)
                ================================================================= */}
             {adminSubTab === 'mapa' && (
-              <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              <section
+                id="admin-section-mapa"
+                className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+              >
                 <div className="lg:col-span-8 bg-[#14151D] border border-[#26262E] rounded-3xl p-5 sm:p-8 shadow-2xl space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#26262E]">
                     <div>
@@ -4425,7 +5302,7 @@ export default function App() {
                 SUB-MÓDULO 3: GESTIÓN DE CATÁLOGO Y HORARIOS SEMANALES
                ================================================================= */}
             {adminSubTab === 'catalogo_horarios' && (
-              <div className="space-y-8">
+              <div id="admin-section-catalogo" className="space-y-8">
                 {/* Configuración de Días Laborables y Horarios de Apertura/Cierre */}
                 <section className="bg-[#16161A] border border-[#26262E] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
                   <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#26262E]">
@@ -4681,7 +5558,7 @@ export default function App() {
                 SUB-MÓDULO 4: VISTA GLOBAL DE AGENDA & MONETIZACIÓN
                ================================================================= */}
             {adminSubTab === 'agenda_global' && (
-              <div className="space-y-8">
+              <div id="admin-section-agenda" className="space-y-8">
                 {/* Tarjetas de Monetización y Rendimiento */}
                 <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
                   <div className="p-6 rounded-3xl bg-[#16161A] border border-[#26262E] space-y-1">
@@ -5068,7 +5945,9 @@ export default function App() {
                 })()}
 
                 {/* MONETIZACIÓN POR VISTAS E INTERACCIÓN (ESPACIOS PATROCINADOS LOCALES) */}
-                <SponsoredMonetizationAdmin />
+                <div id="admin-section-monetizacion">
+                  <SponsoredMonetizationAdmin />
+                </div>
               </div>
             )}
 
@@ -5076,19 +5955,44 @@ export default function App() {
                 SUB-MÓDULO 5: REPORTES FISCALES SCRANTON, PA (MODELO 1099) & CONTRATO BOOTH RENTAL PDF
                ================================================================= */}
             {adminSubTab === 'fiscal_scranton' && (
-              <ScrantonFiscalModule chairs={chairs} />
+              <div id="admin-section-fiscal">
+                <ScrantonFiscalModule chairs={chairs} />
+              </div>
             )}
 
             {/* =================================================================
                 SUB-MÓDULO 6: CALIBRACIÓN Y DISEÑO DEL MODO PANTALLA TV (40"-75", DRAG & DROP E HISTÓRICO)
                ================================================================= */}
             {adminSubTab === 'pantalla_tv' && (
-              <TvLayoutCustomizer
-                brandName={BRAND_NAME}
-                chairs={chairs}
-                onLaunchTvPreview={handleOpenTvDisplayWithGuard}
-              />
+              <div id="admin-section-tv">
+                <TvLayoutCustomizer
+                  brandName={BRAND_NAME}
+                  chairs={chairs}
+                  onLaunchTvPreview={handleOpenTvDisplayWithGuard}
+                />
+              </div>
             )}
+
+            {/* MANUAL INSTRUCTIVO E INTERACTIVO DEL PANEL DE ADMINISTRACIÓN */}
+            <AdminInteractiveManualModal
+              isOpen={isAdminManualOpen}
+              onClose={() => setIsAdminManualOpen(false)}
+              onNavigateToTool={(targetTab, elementId) => {
+                setIsAdminManualOpen(false);
+                setAdminSubTab(targetTab);
+                window.setTimeout(() => {
+                  const targetEl = elementId
+                    ? document.getElementById(elementId)
+                    : null;
+                  if (targetEl) {
+                    targetEl.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    });
+                  }
+                }, 120);
+              }}
+            />
           </div>
         )}
 
@@ -5391,11 +6295,11 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setRewardConfirmationModal(null);
-                    setActiveView('perfil');
+                    setIsQuickPayTipModalOpen(true);
                   }}
                   className="min-h-[44px] px-4 py-2.5 text-xs font-bold bg-[#0B0B0D] border border-[#D9A05B] text-[#D9A05B] hover:bg-[#D9A05B] hover:text-[#0B0B0D] rounded-xl cursor-pointer transition-colors"
                 >
-                  💸 Dejar Propina Directa a mi Barbero
+                  {t.quickPayTip.triggerBtn}
                 </button>
                 {rewardConfirmationModal.whatsappUrl && (
                   <a
@@ -5445,7 +6349,18 @@ export default function App() {
                   <li key={i}>· {p}</li>
                 ))}
               </ul>
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoyaltyModalOpen(false);
+                    setMembershipsModalInitialTab('passes');
+                    setIsMembershipsModalOpen(true);
+                  }}
+                  className="min-h-[44px] px-4 py-2 text-xs font-black bg-gradient-to-r from-[#D4AF37] to-amber-500 text-zinc-950 rounded-xl cursor-pointer"
+                >
+                  {t.memberships.triggerBtn}
+                </button>
                 <button
                   type="button"
                   onClick={() => setLoyaltyModalOpen(false)}
@@ -5467,6 +6382,38 @@ export default function App() {
           onClose={() => setQuickScanOpen(false)}
           onScanMatched={handleQuickScanMatched}
           onOpenMatchedProfile={focusClientProfileInActivePanel}
+        />
+
+        {/* Modal de Pago Rápido y Propina Directa al Barbero (Zelle, CashApp, Venmo) */}
+        <QuickPayTipModal
+          isOpen={isQuickPayTipModalOpen}
+          onClose={() => setIsQuickPayTipModalOpen(false)}
+          initialChairId={quickPayTargetChairId}
+          chairsList={chairs}
+        />
+
+        {/* Modal Pase Mensual "Siempre Fresco" & Tarjetas de Regalo Digitales (Gift Cards WhatsApp) */}
+        <MembershipsModal
+          isOpen={isMembershipsModalOpen}
+          onClose={() => setIsMembershipsModalOpen(false)}
+          clientName={
+            authenticatedClientProfile?.clientName ||
+            bookingForm.clientName ||
+            'Carlos Rodríguez'
+          }
+          isAdminOrBarber={
+            activeSession?.role === 'admin' || activeSession?.role === 'barber'
+          }
+          initialTab={membershipsModalInitialTab}
+          onGoToBooking={() => {
+            setActiveView('cliente');
+          }}
+        />
+
+        {/* Modal Gestor de Eventos Watch Party & Quiniela Deportiva en Vivo */}
+        <WatchPartyManagerModal
+          isOpen={isWatchPartyAdminOpen}
+          onClose={() => setIsWatchPartyAdminOpen(false)}
         />
       </AppShell>
     </BarberShopProvider>

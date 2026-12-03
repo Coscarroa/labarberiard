@@ -26,6 +26,12 @@ import {
 } from '../types/operations1099';
 import type { FloorZoneLabel } from './FuturisticFloorPlan';
 import { WALKIN_QUEUE_SYNC_EVENT } from './TvDisplayScreen';
+import { useLanguage } from '../context/LanguageContext';
+import { JukeboxDrawer } from './JukeboxDrawer';
+import {
+  ClientQuinielaCard,
+  WatchPartyManagerModal,
+} from './WatchPartyManager';
 
 export interface QueueChairItem {
   id: string;
@@ -163,6 +169,8 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
   onAwardLoyaltyPoints,
   onInspectClientHairSpec,
 }) => {
+  const { t } = useLanguage();
+  const [isJukeboxOpen, setIsJukeboxOpen] = useState(false);
   const [queue, setQueue] = useState<WalkInQueueEntry[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS_1099.WALK_IN_QUEUE);
@@ -183,6 +191,7 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
   });
 
   const [joinFormOpen, setJoinFormOpen] = useState(false);
+  const [isWatchPartyModalOpen, setIsWatchPartyModalOpen] = useState(false);
 
   const [joinForm, setJoinForm] = useState({
     clientName: '',
@@ -440,6 +449,13 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
+              onClick={() => setIsJukeboxOpen(true)}
+              className="min-h-[48px] px-4 py-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-[#D4AF37]/50 text-[#D4AF37] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
+            >
+              <span>{t.jukebox.triggerBtn}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setJoinFormOpen((prev) => !prev)}
               className="min-h-[48px] px-5 py-3 rounded-xl bg-[#D9A05B] hover:bg-[#E5B26F] text-[#0B0B0D] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_25px_rgba(217,160,91,0.3)] transition-all"
             >
@@ -502,6 +518,15 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
             </div>
           </div>
         )}
+
+        {/* Tarjeta Interactiva "🔥 Quiniela del Día" en Vista Cliente (Fila Virtual) */}
+        <ClientQuinielaCard
+          isAdminOrBarber={
+            isStaffAuthenticated &&
+            (staffRole === 'admin' || staffRole === 'barber')
+          }
+          onOpenAdminManager={() => setIsWatchPartyModalOpen(true)}
+        />
 
         {/* Formulario Táctil Desplegable: "Unirme a la Fila Ahora" */}
         {joinFormOpen && (
@@ -840,6 +865,20 @@ export const WalkInQueueModule: React.FC<WalkInQueueModuleProps> = ({
           )}
         </div>
       </section>
+
+      <JukeboxDrawer
+        isOpen={isJukeboxOpen}
+        onClose={() => setIsJukeboxOpen(false)}
+        defaultClientName={myActiveTicket?.entry.clientName || joinForm.clientName}
+        isBarberOrAdmin={
+          isStaffAuthenticated &&
+          (staffRole === 'admin' || staffRole === 'barber')
+        }
+      />
+      <WatchPartyManagerModal
+        isOpen={isWatchPartyModalOpen}
+        onClose={() => setIsWatchPartyModalOpen(false)}
+      />
     </>
   );
 };

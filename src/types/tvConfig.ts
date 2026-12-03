@@ -4,6 +4,7 @@
  *
  * Tipos, presets por pulgadas (40" a 75") y utilidades de persistencia para el
  * Módulo de Calibración y Diseño del Modo Pantalla TV (Digital Signage).
+ * Incluye los 7 widgets configurables (incorporando 'sponsor_tv_widget': Patrocinador Local TV).
  */
 
 export type TvScreenSize = 40 | 50 | 55 | 65 | 75;
@@ -16,7 +17,10 @@ export type TvWidgetId =
   | 'floor_map'
   | 'in_chair'
   | 'walkin_queue'
-  | 'qr_checkin';
+  | 'qr_checkin'
+  | 'sponsor_tv_widget'
+  | 'now_playing_tv'
+  | 'watch_party_tv';
 
 export type TvWidgetWidthPreset = '1/3' | '1/2' | '2/3' | 'full';
 
@@ -125,8 +129,146 @@ export function inferWidthPreset(widthPct: number): TvWidgetWidthPreset {
   return '1/3';
 }
 
+export function createDefaultSponsorTvWidget(
+  orientation: TvOrientation,
+  screenSize: TvScreenSize
+): TvWidgetConfig {
+  if (orientation === 'portrait_9_16') {
+    return {
+      id: 'sponsor_tv_widget',
+      label: 'Patrocinador Local TV (Publicidad)',
+      shortLabel: 'Patrocinador TV',
+      visible: true,
+      x: 1,
+      y: 76,
+      width: 98,
+      height: 11,
+      widthPreset: 'full',
+      zIndex: 15,
+    };
+  }
+  if (screenSize === 75) {
+    return {
+      id: 'sponsor_tv_widget',
+      label: 'Patrocinador Local TV (Publicidad)',
+      shortLabel: 'Patrocinador TV',
+      visible: true,
+      x: 67,
+      y: 55,
+      width: 32,
+      height: 20,
+      widthPreset: '1/3',
+      zIndex: 15,
+    };
+  }
+  return {
+    id: 'sponsor_tv_widget',
+    label: 'Patrocinador Local TV (Publicidad)',
+    shortLabel: 'Patrocinador TV',
+    visible: true,
+    x: 51,
+    y: 58,
+    width: 48,
+    height: 17,
+    widthPreset: '1/2',
+    zIndex: 15,
+  };
+}
+
+export function createDefaultNowPlayingTvWidget(
+  orientation: TvOrientation,
+  screenSize: TvScreenSize
+): TvWidgetConfig {
+  if (orientation === 'portrait_9_16') {
+    return {
+      id: 'now_playing_tv',
+      label: 'La Rockola VIP (Sonando Ahora & Pedida por)',
+      shortLabel: 'La Rockola VIP',
+      visible: true,
+      x: 1,
+      y: 66,
+      width: 98,
+      height: 10,
+      widthPreset: 'full',
+      zIndex: 16,
+    };
+  }
+  if (screenSize === 75) {
+    return {
+      id: 'now_playing_tv',
+      label: 'La Rockola VIP (Sonando Ahora & Pedida por)',
+      shortLabel: 'La Rockola VIP',
+      visible: true,
+      x: 36,
+      y: 77,
+      width: 30,
+      height: 21,
+      widthPreset: '1/3',
+      zIndex: 16,
+    };
+  }
+  return {
+    id: 'now_playing_tv',
+    label: 'La Rockola VIP (Sonando Ahora & Pedida por)',
+    shortLabel: 'La Rockola VIP',
+    visible: true,
+    x: 1,
+    y: 81,
+    width: 49,
+    height: 17,
+    widthPreset: '1/2',
+    zIndex: 16,
+  };
+}
+
+export function createDefaultWatchPartyTvWidget(
+  orientation: TvOrientation,
+  screenSize: TvScreenSize
+): TvWidgetConfig {
+  if (orientation === 'portrait_9_16') {
+    return {
+      id: 'watch_party_tv',
+      label: 'Watch Party & Quiniela Deportiva TV (#9)',
+      shortLabel: 'Watch Party TV',
+      visible: true,
+      x: 1,
+      y: 77,
+      width: 98,
+      height: 10,
+      widthPreset: 'full',
+      zIndex: 17,
+    };
+  }
+  if (screenSize === 75) {
+    return {
+      id: 'watch_party_tv',
+      label: 'Watch Party & Quiniela Deportiva TV (#9)',
+      shortLabel: 'Watch Party TV',
+      visible: true,
+      x: 36,
+      y: 55,
+      width: 30,
+      height: 20,
+      widthPreset: '1/3',
+      zIndex: 17,
+    };
+  }
+  return {
+    id: 'watch_party_tv',
+    label: 'Watch Party & Quiniela Deportiva TV (#9)',
+    shortLabel: 'Watch Party TV',
+    visible: true,
+    x: 51,
+    y: 39,
+    width: 48,
+    height: 18,
+    widthPreset: '1/2',
+    zIndex: 17,
+  };
+}
+
 /**
- * Construye una distribución limpia y sin solapamientos para los 6 widgets
+ * Construye una distribución limpia y sin solapamientos para los 8 widgets
  * según orientación (16:9 vs 9:16) y tamaño de televisor (incluyendo 3 columnas para 75").
  */
 export function createPresetWidgets(
@@ -143,7 +285,7 @@ export function createPresetWidgets(
         x: 1,
         y: 1,
         width: 98,
-        height: 11,
+        height: 10,
         widthPreset: 'full',
         zIndex: 20,
       },
@@ -153,9 +295,9 @@ export function createPresetWidgets(
         shortLabel: 'Audio Sala',
         visible: true,
         x: 1,
-        y: 13,
+        y: 12,
         width: 98,
-        height: 9,
+        height: 8,
         widthPreset: 'full',
         zIndex: 30,
       },
@@ -165,9 +307,9 @@ export function createPresetWidgets(
         shortLabel: 'Mapa 2D',
         visible: true,
         x: 1,
-        y: 23,
+        y: 21,
         width: 98,
-        height: 25,
+        height: 19,
         widthPreset: 'full',
         zIndex: 10,
       },
@@ -177,9 +319,9 @@ export function createPresetWidgets(
         shortLabel: 'En Silla',
         visible: true,
         x: 1,
-        y: 49,
+        y: 41,
         width: 98,
-        height: 17,
+        height: 12,
         widthPreset: 'full',
         zIndex: 10,
       },
@@ -189,21 +331,24 @@ export function createPresetWidgets(
         shortLabel: 'Próximos',
         visible: true,
         x: 1,
-        y: 67,
+        y: 54,
         width: 98,
-        height: 19,
+        height: 11,
         widthPreset: 'full',
         zIndex: 10,
       },
+      createDefaultNowPlayingTvWidget('portrait_9_16', screenSize),
+      createDefaultWatchPartyTvWidget('portrait_9_16', screenSize),
+      createDefaultSponsorTvWidget('portrait_9_16', screenSize),
       {
         id: 'qr_checkin',
         label: 'Código QR Registro Rápido',
         shortLabel: 'QR Fila',
         visible: true,
         x: 1,
-        y: 87,
+        y: 88,
         width: 98,
-        height: 12,
+        height: 11,
         widthPreset: 'full',
         zIndex: 12,
       },
@@ -257,10 +402,12 @@ export function createPresetWidgets(
         x: 36,
         y: 17,
         width: 30,
-        height: 81,
+        height: 58,
         widthPreset: '1/3',
         zIndex: 10,
       },
+      createDefaultNowPlayingTvWidget('landscape_16_9', 75),
+      createDefaultWatchPartyTvWidget('landscape_16_9', 75),
       {
         id: 'walkin_queue',
         label: 'Bloque "Próximos en Fila"',
@@ -269,19 +416,20 @@ export function createPresetWidgets(
         x: 67,
         y: 17,
         width: 32,
-        height: 55,
+        height: 36,
         widthPreset: '1/3',
         zIndex: 10,
       },
+      createDefaultSponsorTvWidget('landscape_16_9', 75),
       {
         id: 'qr_checkin',
         label: 'Código QR Registro Rápido',
         shortLabel: 'QR Fila',
         visible: true,
         x: 67,
-        y: 74,
+        y: 77,
         width: 32,
-        height: 24,
+        height: 21,
         widthPreset: '1/3',
         zIndex: 12,
       },
@@ -322,7 +470,7 @@ export function createPresetWidgets(
       x: 1,
       y: 18,
       width: 49,
-      height: 45,
+      height: 38,
       widthPreset: '1/2',
       zIndex: 10,
     },
@@ -332,37 +480,60 @@ export function createPresetWidgets(
       shortLabel: 'En Silla',
       visible: true,
       x: 1,
-      y: 65,
+      y: 58,
       width: 49,
-      height: 33,
+      height: 21,
       widthPreset: '1/2',
       zIndex: 10,
     },
-    {
-      id: 'walkin_queue',
-      label: 'Bloque "Próximos en Fila"',
-      shortLabel: 'Próximos',
-      visible: true,
-      x: 51,
-      y: 18,
-      width: 48,
-      height: 55,
-      widthPreset: '1/2',
-      zIndex: 10,
-    },
+    createDefaultNowPlayingTvWidget('landscape_16_9', screenSize),
+      {
+        id: 'walkin_queue',
+        label: 'Bloque "Próximos en Fila"',
+        shortLabel: 'Próximos',
+        visible: true,
+        x: 51,
+        y: 18,
+        width: 48,
+        height: 20,
+        widthPreset: '1/2',
+        zIndex: 10,
+      },
+      createDefaultWatchPartyTvWidget('landscape_16_9', screenSize),
+      createDefaultSponsorTvWidget('landscape_16_9', screenSize),
     {
       id: 'qr_checkin',
       label: 'Código QR Registro Rápido',
       shortLabel: 'QR Fila',
       visible: true,
       x: 51,
-      y: 75,
+      y: 77,
       width: 48,
-      height: 23,
+      height: 21,
       widthPreset: '1/2',
       zIndex: 12,
     },
   ];
+}
+
+function ensureSevenWidgets(config: TvLayoutConfig): TvLayoutConfig {
+  let nextWidgets = [...config.widgets];
+  const orientation = config.orientation || 'landscape_16_9';
+  const screenSize = config.screenSize || 55;
+
+  if (!nextWidgets.some((w) => w.id === 'sponsor_tv_widget')) {
+    nextWidgets.push(createDefaultSponsorTvWidget(orientation, screenSize));
+  }
+  if (!nextWidgets.some((w) => w.id === 'now_playing_tv')) {
+    nextWidgets.push(createDefaultNowPlayingTvWidget(orientation, screenSize));
+  }
+  if (!nextWidgets.some((w) => w.id === 'watch_party_tv')) {
+    nextWidgets.push(createDefaultWatchPartyTvWidget(orientation, screenSize));
+  }
+  return {
+    ...config,
+    widgets: nextWidgets,
+  };
 }
 
 export function createDefaultTvConfig(
@@ -440,13 +611,18 @@ export function loadActiveTvConfig(): TvLayoutConfig {
         parsed &&
         typeof parsed.screenSize === 'number' &&
         Array.isArray(parsed.widgets) &&
-        parsed.widgets.length === 6
+        parsed.widgets.length >= 6
       ) {
-        return parsed;
+        return ensureSevenWidgets(parsed);
       }
     }
   } catch {}
-  return createDefaultTvConfig(55, 'landscape_16_9', 'TV Principal 55" Sala de Espera', 'tv-hist-55-main');
+  return createDefaultTvConfig(
+    55,
+    'landscape_16_9',
+    'TV Principal 55" Sala de Espera',
+    'tv-hist-55-main'
+  );
 }
 
 export function saveActiveTvConfig(config: TvLayoutConfig): void {
@@ -462,7 +638,10 @@ export function loadTvLayoutHistory(): TvLayoutHistoryEntry[] {
     if (raw) {
       const parsed = JSON.parse(raw) as TvLayoutHistoryEntry[];
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        return parsed.map((entry) => ({
+          ...entry,
+          config: ensureSevenWidgets(entry.config),
+        }));
       }
     }
   } catch {}
